@@ -95,12 +95,16 @@ data class CubeLut3D(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is CubeLut3D) return false
-        return title == other.title && size == other.size && table.contentEquals(other.table)
+        return title == other.title && size == other.size &&
+            domainMin.contentEquals(other.domainMin) && domainMax.contentEquals(other.domainMax) &&
+            table.contentEquals(other.table)
     }
 
     override fun hashCode(): Int {
         var result = title.hashCode()
         result = 31 * result + size
+        result = 31 * result + domainMin.contentHashCode()
+        result = 31 * result + domainMax.contentHashCode()
         result = 31 * result + table.contentHashCode()
         return result
     }
