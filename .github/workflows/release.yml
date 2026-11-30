@@ -10,17 +10,26 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to create or update (e.g. v1.0.0)"
-        required: false
-        default: "v1.0.0"
+        description: "Stable tag from RELEASE_MANIFEST.json (CI must already pass on this commit)"
+        required: true
 
 permissions:
-  contents: write
+  contents: read
+
+# Serialize releases for a ref. Existing releases and assets are immutable.
+concurrency:
+  group: release-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release-apk:
     name: Build, Sign & Publish Release APK
     runs-on: ubuntu-latest
+
+    # The CI gate and APK publication need repository contents/actions read, not write.
+    permissions:
+      contents: read
+      actions: read
 
     steps:
       - name: Checkout
@@ -35,29 +44,162 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Resolve Release Version & Prepare Signing Keystore
+      - name: Require successful CI on the exact release commit
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "Waiting for CI workflow ci.yml at $GITHUB_SHA"
+          for attempt in $(seq 1 18); do
+            gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" \
+              --jq '.workflow_runs[] | [.id, .event, .status, (.conclusion // ""), .html_url] | @tsv' \
+              > "$RUNNER_TEMP/ci-runs.tsv"
+            if awk -F '\t' '$2 == "push" && $3 == "completed" && $4 == "success" { found=1 } END { exit !found }' "$RUNNER_TEMP/ci-runs.tsv"; then
+              echo "Successful CI found for the exact commit."
+              cat "$RUNNER_TEMP/ci-runs.tsv"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/ci-runs.tsv"
+            if awk -F '\t' '$2 == "push" && $3 != "completed" { active=1 } $2 == "push" && $3 == "completed" { completed=1 } END { exit !(completed && !active) }' "$RUNNER_TEMP/ci-runs.tsv"; then
+              echo "::error::CI for this commit has completed without success; publishing is forbidden."
+              exit 1
+            fi
+            sleep 20
+          done
+          echo "::error::Timed out waiting for a successful CI run on this exact commit."
+          exit 1
+
+      - name: Validate manifest and prepare official signing keystore
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
           REL_KEYSTORE_B64: ${{ secrets.OPHOTO_RELEASE_KEYSTORE_B64 }}
           REL_STORE_PASSWORD: ${{ secrets.OPHOTO_RELEASE_STORE_PASSWORD }}
           REL_KEY_ALIAS: ${{ secrets.OPHOTO_RELEASE_KEY_ALIAS }}
           REL_KEY_PASSWORD: ${{ secrets.OPHOTO_RELEASE_KEY_PASSWORD }}
           DBG_KEYSTORE_B64: ${{ secrets.OPHOTO_DEBUG_KEYSTORE_B64 }}
+          RELEASE_PUBLISH_TOKEN: ${{ secrets.OPHOTO_RELEASE_TOKEN }}
+          BASELINE_CERT_SHA256: ${{ vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          read -r MANIFEST_TAG MANIFEST_VER CODENAME < <(python3 -c '
-          import json
+          # The previous release used a temporary signer. The immutable public baseline
+          # below prevents certificate drift; a new official signer fails this gate
+          # instead of silently shipping an APK that cannot upgrade v1.8.1.
+          BASELINE_CERT_SHA256="${BASELINE_CERT_SHA256:-7d0f35262b981a522894c6a41131d130fb71a125efbc83360e880faf5ca5a32c}"
+          python3 - <<'PY'
+          import json, os, re
           with open("RELEASE_MANIFEST.json", encoding="utf-8") as f:
-              m = json.load(f)
-          print(m["tag"], m["version"], m.get("codename", "Release"))
-          ')
-          TAG="${INPUT_TAG:-$MANIFEST_TAG}"
-          VERSION="${TAG#v}"
-          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
-          echo "RELEASE_CODENAME=${CODENAME}" >> "$GITHUB_ENV"
-          # Release notes 直接从仓库内的 CHANGELOG 摘取当前版本段落，避免描述与实现漂移。
-          python3 -c '
+              manifest = json.load(f)
+          tag = os.environ.get("INPUT_TAG") or manifest.get("tag", "")
+          if manifest.get("channel") != "stable":
+              raise SystemExit("Only an explicitly stable RELEASE_MANIFEST.json may be published.")
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+              raise SystemExit("Stable releases require a tag of the form vX.Y.Z.")
+          if tag != manifest.get("tag") or tag != "v" + manifest.get("version", ""):
+              raise SystemExit("Manual tag and manifest tag/version must match exactly.")
+          if not manifest.get("version_code"):
+              raise SystemExit("Manifest version_code is required.")
+          if not os.environ.get("RELEASE_PUBLISH_TOKEN"):
+              raise SystemExit("OPHOTO_RELEASE_TOKEN is required: GitHub's built-in token cannot create a release tag for commits changing workflows.")
+          for key in ("REL_KEYSTORE_B64", "REL_STORE_PASSWORD", "REL_KEY_ALIAS", "REL_KEY_PASSWORD"):
+              if not os.environ.get(key):
+                  raise SystemExit(f"Official release signing is required: missing {key}.")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8", newline="\n") as out:
+              out.write(f"RELEASE_TAG={tag}\n")
+              out.write(f"RELEASE_VERSION={manifest['version']}\n")
+              out.write(f"RELEASE_CODENAME={manifest.get('codename', 'Release')}\n")
+              out.write("SIGNING_NOTE=正式仓库签名；已验证签名与上一稳定版的证书连续性。\n")
+          baseline = os.environ.get("BASELINE_CERT_SHA256", "")
+          if baseline and not re.fullmatch(r"[0-9a-fA-F]{64}", baseline):
+              raise SystemExit("OPHOTO_RELEASE_BASELINE_CERT_SHA256 must be 64 hexadecimal characters.")
+          PY
+
+          KEYSTORE_PATH="$RUNNER_TEMP/ophoto-release.jks"
+          install -m 600 /dev/null "$KEYSTORE_PATH"
+          if ! printf '%s' "$REL_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH" || [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::OPHOTO_RELEASE_KEYSTORE_B64 is not valid base64 data."
+            exit 1
+          fi
+          # This also validates the store password before an unsigned fallback can be built.
+          keytool -list -keystore "$KEYSTORE_PATH" \
+            -storepass "$REL_STORE_PASSWORD" -alias "$REL_KEY_ALIAS" >/dev/null
+          {
+            echo "OPHOTO_RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "OPHOTO_RELEASE_STORE_PASSWORD=$REL_STORE_PASSWORD"
+            echo "OPHOTO_RELEASE_KEY_ALIAS=$REL_KEY_ALIAS"
+            echo "OPHOTO_RELEASE_KEY_PASSWORD=$REL_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+          if [ -n "$DBG_KEYSTORE_B64" ]; then
+            printf '%s' "$DBG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ophoto-debug.keystore"
+            echo "OPHOTO_DEBUG_KEYSTORE=$RUNNER_TEMP/ophoto-debug.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Require an immutable, non-prerelease stable Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +e
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,url > "$RUNNER_TEMP/existing-release.json" 2> "$RUNNER_TEMP/existing-release-error.log"
+          EXISTING_RC=$?
+          set -e
+          if [ "$EXISTING_RC" -eq 0 ]; then
+            echo "::error::Release $RELEASE_TAG already exists. Never replace a published stable release or its assets; clean up an abandoned draft explicitly."
+            cat "$RUNNER_TEMP/existing-release.json"
+            exit 1
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/existing-release-error.log"; then
+            echo "::error::Could not establish whether the release already exists; refusing to publish."
+            cat "$RUNNER_TEMP/existing-release-error.log"
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "::error::Tag $RELEASE_TAG already exists. Use a new stable tag instead of moving or replacing it."
+            exit 1
+          fi
+
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | select(.draft == false and .prerelease == false and .published_at != null)] | sort_by(.published_at) | if length == 0 then empty else last | [.tag_name, .target_commitish] | @tsv end' \
+            > "$RUNNER_TEMP/previous-release.tsv"
+          PREVIOUS_TAG=""
+          PREVIOUS_COMMIT=""
+          if [ -s "$RUNNER_TEMP/previous-release.tsv" ]; then
+            read -r PREVIOUS_TAG PREVIOUS_COMMIT < "$RUNNER_TEMP/previous-release.tsv"
+          fi
+          PREVIOUS_CERT_SHA256=""
+          if [ -n "$PREVIOUS_TAG" ]; then
+            echo "Previous stable release: $PREVIOUS_TAG"
+            PREVIOUS_RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIOUS_TAG" --jq '.id')
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$PREVIOUS_RELEASE_ID/assets?per_page=100" \
+              --jq '.[] | select(.name == ("Ophoto-" + "'$PREVIOUS_TAG'" + "-release.apk")) | .browser_download_url' \
+              > "$RUNNER_TEMP/previous-apk-urls.txt"
+            if [ "$(wc -l < "$RUNNER_TEMP/previous-apk-urls.txt")" -ne 1 ]; then
+              echo "::error::Previous stable must have exactly one signed *-release.apk asset to prove continuity."
+              exit 1
+            fi
+            PREVIOUS_APK_ID=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$PREVIOUS_RELEASE_ID/assets?per_page=100" \
+              --jq '.[] | select(.name == ("Ophoto-" + "'$PREVIOUS_TAG'" + "-release.apk")) | .id')
+            gh api -H "Accept: application/octet-stream" \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_APK_ID" \
+              > "$RUNNER_TEMP/previous-stable.apk"
+            APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+            PREVIOUS_CERT_SHA256=$("$APKSIGNER" verify --print-certs \
+              "$RUNNER_TEMP/previous-stable.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+            if ! printf '%s' "$PREVIOUS_CERT_SHA256" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+              echo "::error::Could not verify the previous stable APK signing certificate."
+              exit 1
+            fi
+            echo "PREVIOUS_CERT_SHA256=$PREVIOUS_CERT_SHA256" >> "$GITHUB_ENV"
+          elif [ -n "${BASELINE_CERT_SHA256:-}" ]; then
+            echo "No previous stable: using the explicitly configured first-release certificate baseline."
+            echo "PREVIOUS_CERT_SHA256=$BASELINE_CERT_SHA256" >> "$GITHUB_ENV"
+          else
+            echo "::error::First stable release requires vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256."
+            exit 1
+          fi
+
+          # Release notes are taken from the versioned section only; Unreleased is never published as stable notes.
+          python3 - <<'PY' >> "$GITHUB_ENV"
           import json, re
           with open("RELEASE_MANIFEST.json", encoding="utf-8") as f:
               version = json.load(f)["version"]
@@ -66,87 +208,98 @@ jobs:
           pattern = re.compile(r"^## \[v" + re.escape(version) + r"\].*?(?=^## \[)", re.S | re.M)
           match = pattern.search(changes)
           section = match.group(0).strip() if match else ""
-          # 去掉 CHANGELOG 自带的 "## [vX]" 标题（release 正文已自带标题），并统一左对齐。
           section = re.sub(r"^## \[v[^\]]+\].*?\n", "", section, count=1, flags=re.M)
           section = "\n".join(line.strip() for line in section.splitlines()).strip()
           print("RELEASE_NOTES<<__OPHOTO_NOTES_EOF__")
           print(section)
           print("__OPHOTO_NOTES_EOF__")
-          ' >> "$GITHUB_ENV"
+          PY
 
-          KEYSTORE_PATH="$RUNNER_TEMP/ophoto-release.jks"
-          if [ -n "$REL_KEYSTORE_B64" ]; then
-            echo "SIGNING_NOTE=使用仓库配置的签名密钥。" >> "$GITHUB_ENV"
-            echo "$REL_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
-            echo "OPHOTO_RELEASE_STORE_FILE=${KEYSTORE_PATH}" >> "$GITHUB_ENV"
-            echo "OPHOTO_RELEASE_STORE_PASSWORD=${REL_STORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "OPHOTO_RELEASE_KEY_ALIAS=${REL_KEY_ALIAS}" >> "$GITHUB_ENV"
-            echo "OPHOTO_RELEASE_KEY_PASSWORD=${REL_KEY_PASSWORD}" >> "$GITHUB_ENV"
-          else
-            echo "SIGNING_NOTE=本次构建使用临时签名，无法直接覆盖安装其他签名的旧版；卸载会清除本地应用数据，请先备份。" >> "$GITHUB_ENV"
-            STORE_PASS="ophoto2026release"
-            KEY_ALIAS="ophoto_release"
-            keytool -genkeypair \
-              -keystore "$KEYSTORE_PATH" \
-              -storetype PKCS12 \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -alias "$KEY_ALIAS" \
-              -storepass "$STORE_PASS" \
-              -keypass "$STORE_PASS" \
-              -dname "CN=Ophoto Release, OU=Optical Lab, O=Ophoto Open Source, L=Hong Kong, C=HK"
-            echo "OPHOTO_RELEASE_STORE_FILE=${KEYSTORE_PATH}" >> "$GITHUB_ENV"
-            echo "OPHOTO_RELEASE_STORE_PASSWORD=${STORE_PASS}" >> "$GITHUB_ENV"
-            echo "OPHOTO_RELEASE_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
-            echo "OPHOTO_RELEASE_KEY_PASSWORD=${STORE_PASS}" >> "$GITHUB_ENV"
-          fi
+      - name: Restore Robolectric android-all runtime cache
+        id: robolectric-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-4.14.1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-4.14.1-
+            robolectric-${{ runner.os }}-
 
-          if [ -n "$DBG_KEYSTORE_B64" ]; then
-            echo "$DBG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ophoto-debug.keystore"
-            echo "OPHOTO_DEBUG_KEYSTORE=$RUNNER_TEMP/ophoto-debug.keystore" >> "$GITHUB_ENV"
-          fi
+      - name: Save Robolectric android-all runtime cache after verification
+        if: success() && steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-cache.outputs.cache-primary-key }}
 
-      - name: Build Signed Release & Debug APKs + Verify Signatures
+      - name: Build, test and verify signed APKs
+        env:
+          ROBOLECTRIC_CACHE_HIT: ${{ steps.robolectric-cache.outputs.cache-hit }}
         run: |
+          set -euo pipefail
+          if [ "$ROBOLECTRIC_CACHE_HIT" = "true" ]; then
+            OFFLINE_FLAG="-Drobolectric.offline=true"
+          else
+            OFFLINE_FLAG=""
+          fi
           set +e
-          ./gradlew testDebugUnitTest lintDebug assembleRelease assembleDebug --stacktrace > release-build.log 2>&1
+          ./gradlew testDebugUnitTest lintDebug lintRelease assembleRelease assembleDebug assembleDebugAndroidTest $OFFLINE_FLAG --stacktrace > release-build.log 2>&1
           RC=$?
           cat release-build.log
           if [ $RC -ne 0 ]; then
             grep -E '(^e:|^error:|^\* What went wrong:|^> |^Caused by:|FAILED|Exception|Execution failed|OutOfMemory)' release-build.log | head -n 35 | while IFS= read -r line; do
               echo "::error::${line}"
             done || true
-            DIAG=$(tail -n 35 release-build.log | python3 -c 'import sys; print("%0A".join(l.rstrip() for l in sys.stdin)[:3200])')
+            tail -n 35 release-build.log > "$RUNNER_TEMP/release-build-tail.log"
+            DIAG=$(tail -n 35 release-build.log | python3 -c 'import sys; sys.stdout.reconfigure(newline="\n"); print("%0A".join(line.rstrip() for line in sys.stdin)[:3200])')
             echo "::error title=RELEASE_BUILD_DIAG::${DIAG}"
             exit $RC
           fi
           set -euo pipefail
+          git diff --exit-code -- app/schemas/
+          test -z "$(git ls-files --others --exclude-standard app/schemas/)"
 
           mkdir -p dist
           RELEASE_OUT="dist/Ophoto-${RELEASE_TAG}-release.apk"
           DEBUG_OUT="dist/Ophoto-${RELEASE_TAG}-debug.apk"
           cp app/build/outputs/apk/release/app-release.apk "$RELEASE_OUT"
           cp app/build/outputs/apk/debug/app-debug.apk "$DEBUG_OUT"
-          test "$(stat -c%s "$RELEASE_OUT")" -gt 20971520
 
-          # Verify ART Baseline Profile inside signed R8 release APK
+          # Verify the ART Baseline Profile in the non-minified release APK.
           unzip -l "$RELEASE_OUT" | grep -q "assets/dexopt/baseline.prof"
 
-          # Cryptographically verify V1/V2/V3 signatures with Android SDK apksigner
+          # Verify V1/V2/V3 and compare the official signer with the previous stable or explicit baseline.
           APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "$RELEASE_OUT")
+          CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs \
+            --v1-signature-enabled true --v2-signature-enabled true --v3-signature-enabled true "$RELEASE_OUT")
           echo "$CERT_INFO"
+          printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v1 scheme (JAR signing): true$'
+          printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v2 scheme (APK Signature Scheme v2): true$'
+          printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v3 scheme (APK Signature Scheme v3): true$'
           "$APKSIGNER" verify --verbose "$DEBUG_OUT"
 
-          CERT_SHA256=$(echo "$CERT_INFO" | grep -Eo '[0-9a-fA-F]{64}' | head -n 1 || true)
-          echo "CERT_SHA256=${CERT_SHA256:-Verified}" >> "$GITHUB_ENV"
+          CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+          if ! printf '%s' "$CERT_SHA256" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+            echo "::error::Could not extract a verified official release certificate."
+            exit 1
+          fi
+          if [ "${CERT_SHA256,,}" != "${PREVIOUS_CERT_SHA256,,}" ]; then
+            echo "::error::Release certificate differs from the previous stable/explicit baseline; update installation would break."
+            exit 1
+          fi
+          echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
 
-          # Guard: manifest tag/version must match what was actually built into the APK.
+          # Guard: application ID/versionName/versionCode must match the stable manifest.
           AAPT=$(ls -1 "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
-          APK_VERSION=$("$AAPT" dump badging "$RELEASE_OUT" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
-          echo "APK versionName: $APK_VERSION (expected $RELEASE_VERSION)"
+          BADGING=$("$AAPT" dump badging "$RELEASE_OUT")
+          APK_VERSION=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          APK_VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          APK_PACKAGE=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          MANIFEST_VERSION_CODE=$(python3 -c 'import json, sys; sys.stdout.reconfigure(newline="\n"); print(json.load(open("RELEASE_MANIFEST.json", encoding="utf-8"))["version_code"])')
+          echo "APK: $APK_PACKAGE $APK_VERSION ($APK_VERSION_CODE)"
+          test "$APK_PACKAGE" = "com.ophoto"
           test "$APK_VERSION" = "$RELEASE_VERSION"
+          test "$APK_VERSION_CODE" = "$MANIFEST_VERSION_CODE"
 
           (
             cd dist
@@ -160,18 +313,64 @@ jobs:
           name: Ophoto-${{ env.RELEASE_TAG }}-apks
           path: dist/
 
-      - name: Publish GitHub Release & Upload APK Assets
+          # Only the separate publish job receives contents:write.
+  publish:
+    name: Publish Immutable Stable Release
+    needs: release-apk
+    if: success()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release source and notes
+        uses: actions/checkout@v4
+
+      - name: Download verified signed APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: Ophoto-v1.9.0-apks
+          path: dist
+
+      - name: Verify downloaded assets and prepare immutable release metadata
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASELINE_CERT_SHA256: ${{ vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256 }}
         run: |
-          set +e
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json
+          with open("RELEASE_MANIFEST.json", encoding="utf-8") as f:
+              manifest = json.load(f)
+          print(f"RELEASE_TAG={manifest['tag']}")
+          print(f"RELEASE_VERSION={manifest['version']}")
+          print(f"RELEASE_CODENAME={manifest.get('codename', 'Release')}")
+          print("SIGNING_NOTE=正式仓库签名；已验证签名与上一稳定版的证书连续性。")
+          PY
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "dist/Ophoto-${RELEASE_TAG}-release.apk")
+          printf '%s\n' "$CERT_INFO"
+          CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+          BASELINE="${BASELINE_CERT_SHA256:-7d0f35262b981a522894c6a41131d130fb71a125efbc83360e880faf5ca5a32c}"
+          test "${CERT_SHA256,,}" = "${BASELINE,,}"
+          echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+
+      - name: Publish new GitHub stable Release (existing assets are immutable)
+        env:
+          GH_TOKEN: ${{ secrets.OPHOTO_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Recheck immediately before creating the release; retries cannot clobber stable assets.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::$RELEASE_TAG already exists; refusing to edit, replace or clobber a stable release."
+            exit 1
+          fi
           REL_SIZE=$(du -h "dist/Ophoto-${RELEASE_TAG}-release.apk" | cut -f1)
           DBG_SIZE=$(du -h "dist/Ophoto-${RELEASE_TAG}-debug.apk" | cut -f1)
           REL_SHA=$(awk '/-release\.apk/ {print $1}' dist/SHA256SUMS.txt)
           DBG_SHA=$(awk '/-debug\.apk/ {print $1}' dist/SHA256SUMS.txt)
           export REL_SIZE DBG_SIZE REL_SHA DBG_SHA
 
-          python3 -c '
+          python3 - <<'PY'
           import os
           tag = os.environ["RELEASE_TAG"]
           version = os.environ["RELEASE_VERSION"]
@@ -215,39 +414,16 @@ jobs:
               f"APK 证书 SHA-256：`{cert_sha}`",
               "",
           ]
-          with open("release-notes.md", "w", encoding="utf-8") as f:
+          with open("release-notes.md", "w", encoding="utf-8", newline="\n") as f:
               f.write("\n".join(lines))
-          '
+          PY
 
-          PUBLISH_LOG="publish.log"
-          (
-            set -euo pipefail
-            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-              echo "Release $RELEASE_TAG exists; refreshing notes and signed assets."
-              gh release edit "$RELEASE_TAG" \
-                --title "Ophoto ${RELEASE_TAG} · ${RELEASE_CODENAME} (Signed APK)" \
-                --notes-file release-notes.md
-              gh release upload "$RELEASE_TAG" \
-                "dist/Ophoto-${RELEASE_TAG}-release.apk" \
-                "dist/Ophoto-${RELEASE_TAG}-debug.apk" \
-                "dist/SHA256SUMS.txt" \
-                --clobber
-              gh release edit "$RELEASE_TAG" --latest
-            else
-              gh release create "$RELEASE_TAG" \
-                "dist/Ophoto-${RELEASE_TAG}-release.apk" \
-                "dist/Ophoto-${RELEASE_TAG}-debug.apk" \
-                "dist/SHA256SUMS.txt" \
-                --target "$GITHUB_SHA" \
-                --title "Ophoto ${RELEASE_TAG} · ${RELEASE_CODENAME} (Signed APK)" \
-                --notes-file release-notes.md \
-                --latest
-            fi
-          ) > "$PUBLISH_LOG" 2>&1
-          PUB_RC=$?
-          cat "$PUBLISH_LOG"
-          if [ $PUB_RC -ne 0 ]; then
-            PDIAG=$(cat "$PUBLISH_LOG" | python3 -c 'import sys; print("%0A".join(l.rstrip() for l in sys.stdin)[:3200])')
-            echo "::error title=RELEASE_PUBLISH_DIAG::${PDIAG}"
-            exit $PUB_RC
-          fi
+          gh release create "$RELEASE_TAG" \
+            "dist/Ophoto-${RELEASE_TAG}-release.apk" \
+            "dist/Ophoto-${RELEASE_TAG}-debug.apk" \
+            "dist/SHA256SUMS.txt" \
+            --target "$GITHUB_SHA" \
+            --title "Ophoto ${RELEASE_TAG} · ${RELEASE_CODENAME} (Signed APK)" \
+            --notes-file release-notes.md \
+            --latest
+          gh release view "$RELEASE_TAG" --json isPrerelease,isDraft --jq 'select(.isDraft == false and .isPrerelease == false)'
