@@ -36,9 +36,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -328,7 +333,7 @@ fun OphotoBrassButton(
     val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier = modifier
-            .height(42.dp)
+            .height(48.dp)
             .scale(if (pressed) 0.97f else 1f)
             .clip(OphotoShape.Inner)
             .background(if (enabled) BrassGold else ControlPillBg)
@@ -357,7 +362,7 @@ fun OphotoOutlinedButton(
     val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier = modifier
-            .height(42.dp)
+            .height(48.dp)
             .scale(if (pressed) 0.97f else 1f)
             .clip(OphotoShape.Inner)
             .background(ControlPillBg.copy(alpha = 0.5f))
@@ -377,22 +382,35 @@ fun OphotoOutlinedButton(
 fun OphotoIconButton(
     onClick: () -> Unit,
     icon: ImageVector,
+    contentDescription: String,
     tint: Color = TextPrimary,
     size: Dp = 40.dp,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    // 命中区至少 48dp；内部仍按原 size 绘制，保持工具栏的轻巧外观。
     Box(
         modifier = modifier
-            .size(size)
-            .scale(if (pressed) 0.92f else 1f)
+            .size(size.coerceAtLeast(48.dp))
             .clip(CircleShape)
-            .background(MaterialThin)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Box(
+            modifier = Modifier
+                .size(size)
+                .scale(if (pressed) 0.92f else 1f)
+                .clip(CircleShape)
+                .background(MaterialThin),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
