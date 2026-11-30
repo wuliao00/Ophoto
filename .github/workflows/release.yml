@@ -25,6 +25,8 @@ jobs:
   release-apk:
     name: Build, Sign & Publish Release APK
     runs-on: ubuntu-latest
+    outputs:
+      release-tag: ${{ steps.release-metadata.outputs.tag }}
 
     # The CI gate and APK publication need repository contents/actions read, not write.
     permissions:
@@ -71,6 +73,7 @@ jobs:
           exit 1
 
       - name: Validate manifest and prepare official signing keystore
+        id: release-metadata
         env:
           INPUT_TAG: ${{ inputs.tag_name }}
           REL_KEYSTORE_B64: ${{ secrets.OPHOTO_RELEASE_KEYSTORE_B64 }}
@@ -82,10 +85,10 @@ jobs:
           BASELINE_CERT_SHA256: ${{ vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          # The previous release used a temporary signer. The immutable public baseline
-          # below prevents certificate drift; a new official signer fails this gate
-          # instead of silently shipping an APK that cannot upgrade v1.8.1.
-          BASELINE_CERT_SHA256="${BASELINE_CERT_SHA256:-7d0f35262b981a522894c6a41131d130fb71a125efbc83360e880faf5ca5a32c}"
+          # The owner deliberately replaced the temporary v1.8.1 signer with
+          # a long-lived official key for v1.9.0. This public baseline prevents
+          # future signer drift; v1.9.0 cannot upgrade older installations.
+          BASELINE_CERT_SHA256="${BASELINE_CERT_SHA256:-c78116e915bf3c8d42424821b7ceb5bb26d7a4b92ee50ad6ff797b0d25f45f2f}"
           python3 - <<'PY'
           import json, os, re
           with open("RELEASE_MANIFEST.json", encoding="utf-8") as f:
@@ -108,7 +111,9 @@ jobs:
               out.write(f"RELEASE_TAG={tag}\n")
               out.write(f"RELEASE_VERSION={manifest['version']}\n")
               out.write(f"RELEASE_CODENAME={manifest.get('codename', 'Release')}\n")
-              out.write("SIGNING_NOTE=正式仓库签名；已验证签名与上一稳定版的证书连续性。\n")
+              out.write("SIGNING_NOTE=v1.9.0 启用维护者授权的新长期正式签名；旧版需备份、卸载后安装。后续版本沿用本证书。\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as out:
+              out.write(f"tag={tag}\n")
           baseline = os.environ.get("BASELINE_CERT_SHA256", "")
           if baseline and not re.fullmatch(r"[0-9a-fA-F]{64}", baseline):
               raise SystemExit("OPHOTO_RELEASE_BASELINE_CERT_SHA256 must be 64 hexadecimal characters.")
@@ -138,6 +143,7 @@ jobs:
       - name: Require an immutable, non-prerelease stable Release
         env:
           GH_TOKEN: ${{ github.token }}
+          BASELINE_CERT_SHA256: ${{ vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256 }}
         run: |
           set -euo pipefail
           set +e
@@ -168,33 +174,13 @@ jobs:
           fi
           PREVIOUS_CERT_SHA256=""
           if [ -n "$PREVIOUS_TAG" ]; then
-            echo "Previous stable release: $PREVIOUS_TAG"
-            PREVIOUS_RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIOUS_TAG" --jq '.id')
-            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$PREVIOUS_RELEASE_ID/assets?per_page=100" \
-              --jq '.[] | select(.name == ("Ophoto-" + "'$PREVIOUS_TAG'" + "-release.apk")) | .browser_download_url' \
-              > "$RUNNER_TEMP/previous-apk-urls.txt"
-            if [ "$(wc -l < "$RUNNER_TEMP/previous-apk-urls.txt")" -ne 1 ]; then
-              echo "::error::Previous stable must have exactly one signed *-release.apk asset to prove continuity."
-              exit 1
-            fi
-            PREVIOUS_APK_ID=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$PREVIOUS_RELEASE_ID/assets?per_page=100" \
-              --jq '.[] | select(.name == ("Ophoto-" + "'$PREVIOUS_TAG'" + "-release.apk")) | .id')
-            gh api -H "Accept: application/octet-stream" \
-              "repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_APK_ID" \
-              > "$RUNNER_TEMP/previous-stable.apk"
-            APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-            PREVIOUS_CERT_SHA256=$("$APKSIGNER" verify --print-certs \
-              "$RUNNER_TEMP/previous-stable.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
-            if ! printf '%s' "$PREVIOUS_CERT_SHA256" | grep -Eq '^[0-9a-fA-F]{64}$'; then
-              echo "::error::Could not verify the previous stable APK signing certificate."
-              exit 1
-            fi
-            echo "PREVIOUS_CERT_SHA256=$PREVIOUS_CERT_SHA256" >> "$GITHUB_ENV"
-          elif [ -n "${BASELINE_CERT_SHA256:-}" ]; then
-            echo "No previous stable: using the explicitly configured first-release certificate baseline."
+            echo "Previous stable release: $PREVIOUS_TAG (not a signing baseline after the authorized v1.9.0 key rotation)"
+          fi
+          if [ -n "${BASELINE_CERT_SHA256:-}" ]; then
+            echo "Using the explicitly pinned long-lived official signing certificate baseline."
             echo "PREVIOUS_CERT_SHA256=$BASELINE_CERT_SHA256" >> "$GITHUB_ENV"
           else
-            echo "::error::First stable release requires vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256."
+            echo "::error::A long-lived signing certificate baseline is required."
             exit 1
           fi
 
@@ -268,7 +254,7 @@ jobs:
           # Verify the ART Baseline Profile in the non-minified release APK.
           unzip -l "$RELEASE_OUT" | grep -q "assets/dexopt/baseline.prof"
 
-          # Verify V1/V2/V3 and compare the official signer with the previous stable or explicit baseline.
+          # Verify V1/V2/V3 and compare with the pinned long-lived official certificate.
           APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs \
             --v1-signature-enabled true --v2-signature-enabled true --v3-signature-enabled true "$RELEASE_OUT")
@@ -284,7 +270,7 @@ jobs:
             exit 1
           fi
           if [ "${CERT_SHA256,,}" != "${PREVIOUS_CERT_SHA256,,}" ]; then
-            echo "::error::Release certificate differs from the previous stable/explicit baseline; update installation would break."
+            echo "::error::Release certificate differs from the pinned long-lived official certificate."
             exit 1
           fi
           echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
@@ -310,8 +296,9 @@ jobs:
       - name: Upload Signed APKs Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Ophoto-${{ env.RELEASE_TAG }}-apks
+          name: Ophoto-${{ steps.release-metadata.outputs.tag }}-apks
           path: dist/
+          retention-days: 7
 
           # Only the separate publish job receives contents:write.
   publish:
@@ -328,12 +315,13 @@ jobs:
       - name: Download verified signed APKs
         uses: actions/download-artifact@v4
         with:
-          name: Ophoto-v1.9.0-apks
+          name: Ophoto-${{ needs.release-apk.outputs.release-tag }}-apks
           path: dist
 
       - name: Verify downloaded assets and prepare immutable release metadata
         env:
           BASELINE_CERT_SHA256: ${{ vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256 }}
+          SIGNING_NOTE: v1.9.0 启用维护者授权的新长期正式签名；旧版需备份、卸载后安装。后续版本沿用本证书。
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_ENV"
@@ -343,20 +331,34 @@ jobs:
           print(f"RELEASE_TAG={manifest['tag']}")
           print(f"RELEASE_VERSION={manifest['version']}")
           print(f"RELEASE_CODENAME={manifest.get('codename', 'Release')}")
-          print("SIGNING_NOTE=正式仓库签名；已验证签名与上一稳定版的证书连续性。")
           PY
+          test "$RELEASE_TAG" = "${{ needs.release-apk.outputs.release-tag }}"
           (cd dist && sha256sum -c SHA256SUMS.txt)
           APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "dist/Ophoto-${RELEASE_TAG}-release.apk")
           printf '%s\n' "$CERT_INFO"
           CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
-          BASELINE="${BASELINE_CERT_SHA256:-7d0f35262b981a522894c6a41131d130fb71a125efbc83360e880faf5ca5a32c}"
+          BASELINE="${BASELINE_CERT_SHA256:-c78116e915bf3c8d42424821b7ceb5bb26d7a4b92ee50ad6ff797b0d25f45f2f}"
           test "${CERT_SHA256,,}" = "${BASELINE,,}"
           echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
 
+      - name: Extract verified release notes
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, re
+          with open("RELEASE_MANIFEST.json", encoding="utf-8") as f:
+              version = json.load(f)["version"]
+          with open("CHANGELOG.md", encoding="utf-8") as f:
+              changes = f.read()
+          match = re.search(r"^## \[v" + re.escape(version) + r"\].*?(?=^## \[)", changes, re.S | re.M)
+          section = match.group(0).strip() if match else ""
+          section = re.sub(r"^## \[v[^\]]+\].*?\n", "", section, count=1, flags=re.M)
+          print("RELEASE_NOTES<<__OPHOTO_NOTES_EOF__")
+          print(section)
+          print("__OPHOTO_NOTES_EOF__")
+          PY
+
       - name: Publish new GitHub stable Release (existing assets are immutable)
-        env:
-          GH_TOKEN: ${{ secrets.OPHOTO_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
           # Recheck immediately before creating the release; retries cannot clobber stable assets.
@@ -405,6 +407,7 @@ jobs:
               f"- 校验清单：[SHA256SUMS.txt](https://github.com/{repo}/releases/download/{tag}/SHA256SUMS.txt)",
               "",
               "### 安装提示",
+              "- **v1.9.0 更换正式签名，不能覆盖安装 v1.8.1 及更早版本。请先备份旧版数据，卸载旧版后再安装；后续版本将沿用本证书。**",
               "- 需要 Android 8.0+（API 26）；OPPO / 一加 / realme 深色主题与折叠屏均可直接安装。",
               "- 首次进入相机页请允许「相机」权限；未授权时会显示授权引导而不是黑屏。",
               "- 全屏取景下轻触画面可唤回控件，长按画面进入纯构图模式；暗房轻点画面隐藏控件，双击对比原片。",
@@ -417,7 +420,19 @@ jobs:
           with open("release-notes.md", "w", encoding="utf-8", newline="\n") as f:
               f.write("\n".join(lines))
           PY
+          mkdir -p release-metadata
+          cp release-notes.md release-metadata/
 
+      - name: Upload Immutable Release Notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ophoto-${{ env.RELEASE_TAG }}-release-notes
+          path: release-metadata/release-notes.md
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.OPHOTO_RELEASE_TOKEN }}
+        run: |
           gh release create "$RELEASE_TAG" \
             "dist/Ophoto-${RELEASE_TAG}-release.apk" \
             "dist/Ophoto-${RELEASE_TAG}-debug.apk" \

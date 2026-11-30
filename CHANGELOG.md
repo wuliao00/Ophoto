@@ -13,7 +13,7 @@ All notable changes to **Ophoto (`com.ophoto`)** will be documented in this file
 
 ### 工程与可靠性
 - CI 增加 Robolectric `android-all` 运行时缓存，精确缓存命中后以离线模式运行单测，并提前保存冷缓存以减少后续网络依赖。
-- stable 发布增加同一提交 CI 成功门禁、正式签名必填检查、已发 tag/Release 防覆盖，以及上一稳定版证书连续性校验；首次发布要求显式证书 SHA-256 安全基线。
+- stable 发布增加同一提交 CI 成功门禁、正式签名必填检查、已发 tag/Release 防覆盖和证书 SHA-256 安全基线。**本版启用新的长期正式签名：与 v1.8.1 及更早版本不能直接覆盖升级，需备份数据后卸载旧版再安装；后续版本必须沿用本证书。**
 - 构建与架构文档对齐实际的未启用 R8 配置，以及 `FileSandboxValidator` 的 10 MB 单文件/单条目、28 MB 解压总量和 32 条目上限。
 
 ## [v1.8.1] - 2026-11-23 — *Omni Muse Full Parity & One-Tap Templates · 像素门禁解锁与暗房一键模板*

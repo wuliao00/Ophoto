@@ -128,7 +128,7 @@ app/src/main/java/com/ophoto/
 - Robolectric 的 `android-all` 运行时缓存于 `~/.m2/repository/org/robolectric`；精确缓存命中后，CI 以 `-Drobolectric.offline=true` 禁用运行时网络下载，冷缓存只允许预热时联网。
 - 修改 `RELEASE_MANIFEST.json` 并推送到发布分支会触发 Release；工作流必须确认**同一提交**的 CI 已成功。手动触发也只能重试 manifest 对应版本，不能绕过 CI。
 - stable 发布必须配置 `OPHOTO_RELEASE_KEYSTORE_B64`、`OPHOTO_RELEASE_STORE_PASSWORD`、`OPHOTO_RELEASE_KEY_ALIAS`、`OPHOTO_RELEASE_KEY_PASSWORD`。缺少任何正式签名配置都会失败，绝不会生成临时 keystore 发布。还需配置 `OPHOTO_RELEASE_TOKEN`（Contents Write + Workflows Write）；GitHub 内置 `GITHUB_TOKEN` 无法在修改工作流的提交上自动创建 Release tag。
-- 已存在的 stable tag/Release 会被拒绝，不覆盖或替换已发资产。已有 stable 时，新 APK 证书必须与上一稳定版一致；首次发布则必须额外设置仓库变量 `OPHOTO_RELEASE_BASELINE_CERT_SHA256`（64 位十六进制），明确首个证书安全基线。当前默认沿用已公开 v1.8.1 的证书基线，防止临时证书漂移；如需改用长期正式证书，必须先显式规划旧版升级迁移，不能直接替换签名。
+- 已存在的 stable tag/Release 会被拒绝，不覆盖或替换已发资产。**v1.9.0 经维护者明确授权启用新的长期正式签名，与 v1.8.1 及更早版本签名不同，不能直接覆盖升级；请先备份数据、卸载旧版再安装。** 后续版本必须沿用这套正式证书；更换证书时必须显式设置仓库变量 `OPHOTO_RELEASE_BASELINE_CERT_SHA256`（64 位十六进制）作为新的证书安全基线，流程不会静默接受证书漂移。
 
 ### 2. 浏览器实时光学工作室预览（Web Companion）
 无需 Android 编译环境即可在浏览器内体验实时 `.cube` 3D LUT 三线性插值、峰值对焦、斑马纹、悬浮窗参数联动、天文黄金时刻计算器与暗房曲线签注相框：
