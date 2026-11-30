@@ -202,8 +202,8 @@ fun MasterPresetCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(28.dp)
+                    .padding(4.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(Color(0x73000000))
                     .clickable { scope.launch { container.filterRepository.toggleFavorite(preset) } },
@@ -250,7 +250,7 @@ fun MasterPresetCard(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .height(48.dp)
                         .clip(OphotoShape.Chip)
                         .background(BrassGold)
                         .clickable(onClick = onApplyCamera),
@@ -265,7 +265,7 @@ fun MasterPresetCard(
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(ControlPillBg.copy(alpha = 0.7f))
                         .clickable(onClick = onLaunchOverlay),
@@ -275,7 +275,7 @@ fun MasterPresetCard(
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(ControlPillBg.copy(alpha = 0.7f))
                         .clickable(onClick = onShareQr),
