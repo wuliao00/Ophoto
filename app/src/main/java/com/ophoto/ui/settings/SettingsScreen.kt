@@ -89,6 +89,11 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val settings by container.preferences.settingsFlow.collectAsState(initial = UserSettings())
     val hw = container.hardwareProfile
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        if (result.values.none { it }) Toast.makeText(context, "未授予定位权限，不会写入 GPS", Toast.LENGTH_SHORT).show()
+    }
 
     LazyColumn(
         modifier = modifier
@@ -198,10 +203,12 @@ fun SettingsScreen(
                 SettingSwitchRow(
                     "4K 60fps 高帧率保持实时滤镜渲染（不降级）",
                     settings.videoKeepFilter4k60,
+                    implementationNote = "尚未接入：当前仅保存偏好，不改变录像渲染",
                 ) { v -> scope.launch { container.preferences.update { it.copy(videoKeepFilter4k60 = v) } } }
                 SettingSwitchRow(
                     "传感器内变焦 ISZ 解禁（2× 与 6× 超分裁切不失真）",
                     settings.videoInSensorZoomIsz,
+                    implementationNote = "尚未接入：当前仅保存偏好，不改变相机变焦",
                 ) { v -> scope.launch { container.preferences.update { it.copy(videoInSensorZoomIsz = v) } } }
             }
         }
@@ -321,7 +328,10 @@ fun SettingsScreen(
                     Text("预览：${MediaStoreSaver.formatFileName(settings.fileNameTemplate, "PRO", "青绿胶片")}.jpg", style = MaterialTheme.typography.labelSmall, color = OpticalEmerald)
                 }
                 SettingSwitchRow("保存 DNG RAW", settings.enableRawWhenSupported) { v -> scope.launch { container.preferences.update { it.copy(enableRawWhenSupported = v) } } }
-                SettingSwitchRow("写入 GPS 位置（默认关闭）", settings.saveGpsLocation) { v -> scope.launch { container.preferences.update { it.copy(saveGpsLocation = v) } } }
+                SettingSwitchRow("写入 GPS 位置（默认关闭）", settings.saveGpsLocation) { v ->
+                    if (v) permissionLauncher.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION))
+                    scope.launch { container.preferences.update { it.copy(saveGpsLocation = v) } }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { File(context.cacheDir, "exports").deleteRecursively(); SafeLogger.clear(); Toast.makeText(context, "已清理缓存与日志", Toast.LENGTH_SHORT).show() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(11.dp)) { Text("清理缓存", color = TextPrimary, style = MaterialTheme.typography.labelMedium) }
                     OutlinedButton(onClick = { scope.launch { container.filterRepository.clearAllUserImportedFilters(); Toast.makeText(context, "已重置导入滤镜", Toast.LENGTH_SHORT).show() } }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(11.dp)) { Text("重置滤镜", color = TextSecondary, style = MaterialTheme.typography.labelMedium) }
@@ -369,6 +379,7 @@ private fun SettingsGroupCard(
 private fun SettingSwitchRow(
     title: String,
     checked: Boolean,
+    implementationNote: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -376,7 +387,12 @@ private fun SettingSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, modifier = Modifier.weight(1f).padding(end = 12.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            implementationNote?.let {
+                Text(text = it, style = MaterialTheme.typography.labelSmall, color = BrassGold)
+            }
+        }
         Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBg, checkedTrackColor = BrassGold, uncheckedThumbColor = TextMuted, uncheckedTrackColor = Color(0xFF212734)))
     }
 }
@@ -453,10 +469,17 @@ private fun CameraHealthCard(container: OphotoContainer) {
                 probing = true
                 probeFailed = false
                 scope.launch {
-                    val sample = container.cameraEngine.probeViewfinderBrightness()
-                    probeResult = sample
-                    probeFailed = sample == null
-                    probing = false
+                    try {
+                        val sample = container.cameraEngine.probeViewfinderBrightness()
+                        probeResult = sample
+                        probeFailed = sample == null
+                    } catch (e: Exception) {
+                        probeResult = null
+                        probeFailed = true
+                        SafeLogger.error("CameraHealth", "取景亮度探针失败", e)
+                    } finally {
+                        probing = false
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
