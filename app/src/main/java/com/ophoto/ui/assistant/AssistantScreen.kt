@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -192,6 +191,14 @@ private fun ShotCardsWorkspace(
             FieldAssistantCatalog.SHOT_CARDS.filter { it.category == selectedScene }
         }
     }
+    // 场景切换后立即把详情与列表选中项同步到筛选结果，禁止继续展示旧场景卡片。
+    LaunchedEffect(cards, selectedCard.id) {
+        val synchronizedCard = cards.firstOrNull { it.id == selectedCard.id } ?: cards.firstOrNull()
+        if (synchronizedCard != null && synchronizedCard.id != selectedCard.id) {
+            onSelectCard(synchronizedCard)
+        }
+    }
+    val visibleCard = cards.firstOrNull { it.id == selectedCard.id } ?: cards.firstOrNull()
 
     Column(modifier = modifier.fillMaxSize()) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -227,11 +234,13 @@ private fun ShotCardsWorkspace(
                     }
                 }
                 Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
-                    ShotCardDetailPanel(
-                        card = selectedCard,
-                        container = container,
-                        onApplyToCamera = onApplyToCamera,
-                    )
+                    visibleCard?.let { card ->
+                        ShotCardDetailPanel(
+                            card = card,
+                            container = container,
+                            onApplyToCamera = onApplyToCamera,
+                        )
+                    }
                 }
             }
         } else {
@@ -241,11 +250,13 @@ private fun ShotCardsWorkspace(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item {
-                    ShotCardDetailPanel(
-                        card = selectedCard,
-                        container = container,
-                        onApplyToCamera = onApplyToCamera,
-                    )
+                    visibleCard?.let { card ->
+                        ShotCardDetailPanel(
+                            card = card,
+                            container = container,
+                            onApplyToCamera = onApplyToCamera,
+                        )
+                    }
                 }
                 item {
                     Text(
