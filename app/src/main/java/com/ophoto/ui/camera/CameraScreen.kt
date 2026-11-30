@@ -83,6 +83,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -198,15 +202,29 @@ fun CameraScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val host = container.viewfinderHost
+    val session = container.cameraSession
+    val recordingState by container.cameraEngine.recordingState.collectAsState()
 
     val settings by container.preferences.settingsFlow.collectAsState(initial = UserSettings())
+    var locationPermissionRequested by remember { mutableStateOf(false) }
     val presets by container.filterRepository.allPresetsFlow.collectAsState(initial = BuiltInPresets.ALL)
 
     var hasCameraPerm by remember { mutableStateOf(CameraPermissionHelper.hasCameraPermission(context)) }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grantedMap ->
-        hasCameraPerm = grantedMap[android.Manifest.permission.CAMERA] == true
+        if (grantedMap.containsKey(android.Manifest.permission.CAMERA)) {
+            hasCameraPerm = grantedMap[android.Manifest.permission.CAMERA] == true
+        }
+        if (grantedMap.containsKey(android.Manifest.permission.ACCESS_COARSE_LOCATION) && grantedMap.values.none { it }) {
+            scope.launch { container.preferences.update { it.copy(saveGpsLocation = false) } }
+        }
+    }
+    LaunchedEffect(settings.saveGpsLocation) {
+        if (settings.saveGpsLocation && !locationPermissionRequested && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            locationPermissionRequested = true
+            permLauncher.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION))
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -215,34 +233,63 @@ fun CameraScreen(
         }
     }
 
-    var captureMode by remember { mutableStateOf(CameraCaptureMode.PHOTO) }
-    var flashSetting by remember { mutableStateOf(FlashSetting.OFF) }
-    var timerSeconds by remember { mutableIntStateOf(0) }
+    var captureMode by remember { mutableStateOf(session.captureMode) }
+    var flashSetting by remember { mutableStateOf(session.flashSetting) }
+    var timerSeconds by remember { mutableIntStateOf(session.timerSeconds) }
     var countdownRemaining by remember { mutableIntStateOf(0) }
-    var burstCount by remember { mutableIntStateOf(1) }
-    var bracketMode by remember { mutableStateOf(false) }
+    var burstCount by remember { mutableIntStateOf(session.burstCount) }
+    var bracketMode by remember { mutableStateOf(session.bracketMode) }
     var sheet by remember { mutableStateOf<CameraSheet?>(null) }
 
-    var selectedPresetId by remember { mutableStateOf<String?>(null) }
-    var filterStrength by remember { mutableFloatStateOf(settings.defaultFilterStrength) }
-
-    var userExposure by remember {
-        mutableStateOf(ExposureConfig(manualMode = false, iso = 100, shutterSeconds = 1.0 / 125.0, evCompensation = 0f))
+    var userExposure by remember { mutableStateOf(session.userExposure) }
+    var focusConfig by remember { mutableStateOf(session.focusConfig) }
+    var wbConfig by remember { mutableStateOf(session.wbConfig) }
+    var activeCameraId by remember {
+        mutableStateOf(session.activeCameraId ?: container.hardwareProfile.lenses.firstOrNull { !it.isFrontFacing }?.cameraId ?: "0")
     }
+    var zoomRatio by remember { mutableFloatStateOf(session.zoomRatio) }
+    var isRecordingVideo = recordingState.isRecording
+    var activeFieldBanner by remember { mutableStateOf<String?>(session.activeFieldBanner) }
+    var isCapturingPhoto by remember { mutableStateOf(false) }
+
+    var selectedPresetId by remember { mutableStateOf<String?>(session.selectedPresetId) }
+    var filterStrength by remember { mutableFloatStateOf(session.filterStrength) }
+    LaunchedEffect(settings.defaultFilterStrength) {
+        if (selectedPresetId == null && session.selectedPresetId == null) filterStrength = settings.defaultFilterStrength
+    }
+    LaunchedEffect(settings.mirrorFrontCamera) {
+        (container.cameraEngine as? com.ophoto.engine.camera.CameraX2Engine)?.mirrorFrontCamera = settings.mirrorFrontCamera
+    }
+    LaunchedEffect(settings.enableRawWhenSupported, settings.videoResolutionTag, settings.videoStabilization) {
+        (container.cameraEngine as? com.ophoto.engine.camera.CameraX2Engine)?.let { engine ->
+            engine.rawOutputRequested = settings.enableRawWhenSupported
+            engine.videoResolutionTag = settings.videoResolutionTag
+            engine.videoStabilization = settings.videoStabilization
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            session.captureMode = captureMode
+            session.flashSetting = flashSetting
+            session.timerSeconds = timerSeconds
+            session.burstCount = burstCount
+            session.bracketMode = bracketMode
+            session.selectedPresetId = selectedPresetId
+            session.filterStrength = filterStrength
+            session.userExposure = userExposure
+            session.focusConfig = focusConfig
+            session.wbConfig = wbConfig
+            session.activeCameraId = activeCameraId
+            session.zoomRatio = zoomRatio
+            session.activeFieldBanner = activeFieldBanner
+        }
+    }
+
     var brightnessMode by remember { mutableStateOf(settings.viewfinderBrightness) }
     var displayLift by remember { mutableFloatStateOf(0f) }
     var manualBoost by remember { mutableFloatStateOf(0f) }
     var autoLiftEnabled by remember { mutableStateOf(true) }
     var manualBoostTouched by remember { mutableStateOf(false) }
-    var focusConfig by remember { mutableStateOf(FocusConfig()) }
-    var wbConfig by remember { mutableStateOf(WhiteBalanceConfig()) }
-    var activeCameraId by remember {
-        mutableStateOf(container.hardwareProfile.lenses.firstOrNull { !it.isFrontFacing }?.cameraId ?: "0")
-    }
-    var zoomRatio by remember { mutableFloatStateOf(1.0f) }
-    var isRecordingVideo by remember { mutableStateOf(false) }
-    var activeFieldBanner by remember { mutableStateOf<String?>(null) }
-
     // 沉浸控制：交互 → FULL；静止 4s → COMPACT；长按照片 → HIDDEN
     var chromeDensity by remember { mutableStateOf(ChromeDensity.FULL) }
     fun wake() {
@@ -262,6 +309,21 @@ fun CameraScreen(
     // 再次进入相机页时，把被其他页面隐去的控制条唤回
     LaunchedEffect(Unit) { onChromeInteraction() }
 
+    val activePreset: FilterPreset? = remember(presets, selectedPresetId) {
+        presets.firstOrNull { it.id == selectedPresetId }
+    }
+    var activeLut by remember(activePreset?.id, activePreset?.lutPath) {
+        mutableStateOf<com.ophoto.engine.filter.CubeLut3D?>(null)
+    }
+    LaunchedEffect(activePreset?.id, activePreset?.lutPath) {
+        activeLut = activePreset?.let { preset ->
+            withContext(Dispatchers.Default) {
+                val engine = com.ophoto.engine.filter.FilterEngineImpl()
+                engine.loadFilter(preset)
+                engine.currentLut() ?: BuiltInPresets.buildCubeLutForPreset(preset, 17)
+            }
+        }
+    }
     val previewView = remember(context, host) {
         host.ensurePreviewView {
             PreviewView(context).apply {
@@ -270,6 +332,33 @@ fun CameraScreen(
                 setBackgroundColor(android.graphics.Color.BLACK)
             }
         }
+    }
+    val useGpuPreview = settings.realtimeFilterPreview && activePreset?.let {
+        val p = it.params
+        p.vibrance == 0 && p.highlights == 0 && p.shadows == 0 && p.whites == 0 && p.blacks == 0 &&
+            p.softGlow == 0 && p.softFilterId.isBlank() && p.halation == 0 && p.filmAcutance == 0 &&
+            p.sharpness == 0 && p.masterFamily == com.ophoto.engine.filter.MasterColorFamily.STANDARD
+    } == true
+    var gpuInitFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(useGpuPreview) { gpuInitFailed = false }
+    val glPreview = remember(useGpuPreview, gpuInitFailed) {
+        if (useGpuPreview && !gpuInitFailed) runCatching { com.ophoto.engine.render.GlLutPreviewView(context) }.getOrNull() else null
+    }
+    var gpuSurfaceProvider by remember { mutableStateOf<androidx.camera.core.Preview.SurfaceProvider?>(null) }
+    DisposableEffect(glPreview) {
+        runCatching { glPreview?.setSurfaceProviderListener { gpuSurfaceProvider = it } }
+            .onFailure { gpuInitFailed = true }
+        onDispose { gpuSurfaceProvider = null }
+    }
+    LaunchedEffect(glPreview, activePreset?.params, filterStrength, activeLut, settings.showZebraStripes) {
+        glPreview?.updateRenderState(
+            activePreset?.params ?: com.ophoto.engine.filter.FilterParams(),
+            filterStrength,
+            activeLut,
+            com.ophoto.engine.render.FocusPeakingColor.OFF,
+            0.5f,
+            settings.showZebraStripes,
+        )
     }
     var previewStreaming by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
@@ -298,19 +387,24 @@ fun CameraScreen(
         onDispose { previewView.previewStreamState.removeObserver(observer) }
     }
 
-    LaunchedEffect(hasCameraPerm, activeCameraId, retryCount) {
-        if (!hasCameraPerm) return@LaunchedEffect
+    LaunchedEffect(hasCameraPerm, activeCameraId, retryCount, gpuSurfaceProvider, glPreview, settings.enableRawWhenSupported, settings.videoResolutionTag, settings.videoStabilization) {
+        if (!hasCameraPerm || (glPreview != null && gpuSurfaceProvider == null)) return@LaunchedEffect
         previewStreaming = false
         previewError = null
         try {
-            container.cameraEngine.bindSession(lifecycleOwner, previewView.surfaceProvider, activeCameraId)
+            container.cameraEngine.bindSession(lifecycleOwner, gpuSurfaceProvider ?: previewView.surfaceProvider, activeCameraId)
             container.cameraEngine.setExposure(previewExposure)
             container.cameraEngine.setZoomRatio(zoomRatio)
             container.cameraEngine.setWhiteBalance(wbConfig)
             val engine = container.cameraEngine as? com.ophoto.engine.camera.CameraX2Engine
             previewResolution = engine?.previewFormat?.display.orEmpty()
+            if (glPreview != null) {
+                previewStreaming = true
+                host.setStreaming(true)
+                previewError = null
+            }
             delay(9000)
-            if (!host.streaming.value) {
+            if (glPreview == null && !host.streaming.value) {
                 previewError = "相机未输出画面，请点重试；若系统相机也黑屏，请检查镜头是否被遮挡"
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -325,8 +419,8 @@ fun CameraScreen(
         if (hasCameraPerm) container.cameraEngine.setExposure(previewExposure)
     }
 
-    LaunchedEffect(hasCameraPerm, previewStreaming, settings.showHistogram, settings.showZebraStripes) {
-        while (hasCameraPerm && previewStreaming) {
+    LaunchedEffect(hasCameraPerm, previewStreaming, settings.showHistogram, settings.showZebraStripes, glPreview) {
+        while (hasCameraPerm && previewStreaming && glPreview == null) {
             delay(650)
             val frame = withContext(Dispatchers.Default) { runCatching { previewView.bitmap }.getOrNull() }
             if (frame != null) {
@@ -349,29 +443,23 @@ fun CameraScreen(
         displayLift = displayLift * 0.4f + target.coerceIn(0f, 0.45f) * 0.6f
     }
 
-    val activePreset: FilterPreset? = remember(presets, selectedPresetId) {
-        presets.firstOrNull { it.id == selectedPresetId }
-    }
-    val activeLut = remember(activePreset?.id, activePreset?.lutPath) {
-        activePreset?.let { preset ->
-            container.filterEngine.loadFilter(preset)
-            container.filterEngine.currentLut() ?: BuiltInPresets.buildCubeLutForPreset(preset, 17)
-        }
-    }
-
     LaunchedEffect(container) {
-        container.fieldSetupCommands.collect { cmd ->
-            selectedPresetId = cmd.presetId
-            userExposure = userExposure.copy(manualMode = false, evCompensation = cmd.evOffset)
-            wbConfig = WhiteBalanceConfig(mode = WhiteBalanceMode.MANUAL, manualKelvin = cmd.kelvin)
-            zoomRatio = when {
-                cmd.focalMmHint <= 18 -> 0.6f
-                cmd.focalMmHint in 35..58 -> 2.0f
-                cmd.focalMmHint >= 59 -> 3.0f
-                else -> 1.0f
+        while (true) {
+            container.consumeFieldSetupCommand()?.let { cmd ->
+                selectedPresetId = cmd.presetId
+                userExposure = userExposure.copy(manualMode = false, evCompensation = cmd.evOffset)
+                wbConfig = WhiteBalanceConfig(mode = WhiteBalanceMode.MANUAL, manualKelvin = cmd.kelvin)
+                zoomRatio = when {
+                    cmd.focalMmHint <= 18 -> 0.6f
+                    cmd.focalMmHint in 35..58 -> 2.0f
+                    cmd.focalMmHint >= 59 -> 3.0f
+                    else -> 1.0f
+                }
+                container.cameraEngine.setZoomRatio(zoomRatio)
+                container.preferences.update { it.copy(compositionGuide = cmd.compositionGuide) }
+                activeFieldBanner = cmd.tipBanner
             }
-            container.preferences.update { it.copy(compositionGuide = cmd.compositionGuide) }
-            activeFieldBanner = cmd.tipBanner
+            delay(120)
         }
     }
 
@@ -419,7 +507,10 @@ fun CameraScreen(
 
     fun triggerCapture() {
         wake()
+        if (isCapturingPhoto || (captureMode != CameraCaptureMode.VIDEO && isRecordingVideo)) return
+        isCapturingPhoto = true
         scope.launch {
+          try {
             if (!isRecordingVideo && !hasCameraPerm) {
                 permLauncher.launch(CameraPermissionHelper.requiredCameraPermissions(includeAudio = false).toTypedArray())
                 return@launch
@@ -431,7 +522,6 @@ fun CameraScreen(
             if (captureMode == CameraCaptureMode.VIDEO) {
                 if (isRecordingVideo) {
                     val videoRes = container.cameraEngine.stopVideoRecord()
-                    isRecordingVideo = false
                     host.recordingVideo = false
                     Toast.makeText(
                         context,
@@ -439,6 +529,11 @@ fun CameraScreen(
                         Toast.LENGTH_SHORT,
                     ).show()
                 } else {
+                    if (!CameraPermissionHelper.hasAudioPermission(context)) {
+                        permLauncher.launch(arrayOf(android.Manifest.permission.RECORD_AUDIO))
+                        Toast.makeText(context, "请允许麦克风后再次点击开始录像", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
                     try {
                         container.cameraEngine.startVideoRecord(
                             VideoConfig(
@@ -447,7 +542,6 @@ fun CameraScreen(
                                 stabilization = settings.videoStabilization,
                             ),
                         )
-                        isRecordingVideo = true
                         host.recordingVideo = true
                     } catch (e: Exception) {
                         Toast.makeText(context, e.message ?: "无法开始录像", Toast.LENGTH_SHORT).show()
@@ -481,67 +575,118 @@ fun CameraScreen(
             )
 
             val photoResult = container.cameraEngine.takePhoto(config)
-            val rawCapture = photoResult.bitmap ?: run {
+            if (photoResult.errorMessage != null && photoResult.frames.isNotEmpty()) {
+                Toast.makeText(context, photoResult.errorMessage, Toast.LENGTH_SHORT).show()
+            }
+            if (photoResult.frames.isEmpty()) {
                 Toast.makeText(context, photoResult.errorMessage ?: "拍摄失败，请重试", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-
-            val finalBitmap = withContext(Dispatchers.Default) {
-                val preset = activePreset
-                if (preset != null && hasCameraPerm) {
-                    container.filterEngine.loadFilterWithExplicitLut(preset, activeLut)
-                    container.filterEngine.setStrength(filterStrength)
-                    container.filterEngine.applyToImage(rawCapture)
-                } else {
-                    rawCapture.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                }
-            }
-
-            lastCapturedThumb = finalBitmap
             val eqFocal = (24f * zoomRatio).roundToInt()
-            val fileBase = MediaStoreSaver.formatFileName(
-                template = settings.fileNameTemplate,
-                modeTag = captureMode.name,
-                filterName = activePreset?.name,
-            )
-            val savedUri = MediaStoreSaver.saveBitmapToGallery(
-                context = context,
-                bitmap = finalBitmap,
-                fileBaseName = fileBase,
-                format = ExportImageFormat.JPEG,
-                exifMetadata = null,
-                stripLocation = !settings.saveGpsLocation,
-            )
-            val uriStr = savedUri?.toString() ?: run {
+            val location = if (settings.saveGpsLocation) container.captureLocationProvider.currentLocationIfAllowed() else null
+            if (settings.saveGpsLocation && location == null) {
+                Toast.makeText(context, "未取得定位，已按隐私策略移除照片位置", Toast.LENGTH_SHORT).show()
+            }
+            var savedCount = 0
+            var savedRawCount = 0
+            var lastSavedUri: String? = null
+            val captured = photoResult.frames
+            for (frame in captured) {
+                val finalBitmap = withContext(Dispatchers.Default) {
+                    val preset = activePreset
+                    if (preset != null) {
+                        container.filterEngine.loadFilterWithExplicitLut(preset, activeLut)
+                        container.filterEngine.setStrength(filterStrength)
+                        container.filterEngine.applyToImage(frame.bitmap)
+                    } else {
+                        frame.bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    }
+                }
+                val fileBase = MediaStoreSaver.formatFileName(
+                    template = settings.fileNameTemplate,
+                    modeTag = captureMode.name,
+                    filterName = activePreset?.name,
+                ) + if (captured.size > 1) "_${frame.captureIndex + 1}_EV${frame.evCompensation}" else ""
+                val savedUri = MediaStoreSaver.saveBitmapToGallery(
+                    context = context,
+                    bitmap = finalBitmap,
+                    fileBaseName = fileBase,
+                    format = ExportImageFormat.JPEG,
+                    exifMetadata = com.ophoto.engine.metadata.CaptureExifMetadata(
+                        model = settings.customDeviceExifModel.ifBlank { android.os.Build.MODEL.orEmpty() },
+                        iso = userExposure.iso,
+                        exposureTimeSec = userExposure.shutterSeconds,
+                        focalLength35mm = eqFocal,
+                        kelvin = wbConfig.manualKelvin,
+                        filterName = activePreset?.name,
+                        filterStrength = filterStrength,
+                        latitude = location?.latitude,
+                        longitude = location?.longitude,
+                    ),
+                    stripLocation = !settings.saveGpsLocation || location == null,
+                )
+                val rawUri = frame.rawDngPath?.let { path ->
+                    MediaStoreSaver.saveDngToDownloads(context, java.io.File(path))
+                }
+                if (rawUri != null) savedRawCount++
+                if (savedUri == null) {
+                    frame.rawDngPath?.let { path ->
+                        if (rawUri == null) runCatching { java.io.File(path).delete() }
+                    }
+                }
+                if (savedUri != null) {
+                    savedCount++
+                    lastSavedUri = savedUri.toString()
+                    container.mediaRepository.recordCapture(
+                        CaptureRecordEntity(
+                            filePath = lastSavedUri!!,
+                            rawPath = rawUri?.toString(),
+                            thumbnailPath = lastSavedUri!!,
+                            captureMode = captureMode.label,
+                            cameraId = activeCameraId,
+                            iso = userExposure.iso,
+                            shutter = MetadataEngine.formatShutterSpeed(userExposure.shutterSeconds),
+                            ev = frame.evCompensation,
+                            wb = wbConfig.manualKelvin,
+                            focalLength = eqFocal,
+                            gpsEnabled = location != null,
+                            filterId = selectedPresetId,
+                            filterStrength = filterStrength,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                if (finalBitmap !== frame.bitmap && !finalBitmap.isRecycled) finalBitmap.recycle()
+                if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
+            }
+            if (savedCount == 0) {
                 Toast.makeText(context, "照片保存失败，请检查存储权限和空间", Toast.LENGTH_LONG).show()
                 return@launch
             }
-            container.mediaRepository.recordCapture(
-                CaptureRecordEntity(
-                    filePath = uriStr,
-                    rawPath = null,
-                    thumbnailPath = uriStr,
-                    captureMode = captureMode.label,
-                    cameraId = activeCameraId,
-                    iso = userExposure.iso,
-                    shutter = MetadataEngine.formatShutterSpeed(userExposure.shutterSeconds),
-                    ev = userExposure.evCompensation,
-                    wb = wbConfig.manualKelvin,
-                    focalLength = eqFocal,
-                    gpsEnabled = settings.saveGpsLocation,
-                    filterId = selectedPresetId,
-                    filterStrength = filterStrength,
-                    createdAt = System.currentTimeMillis(),
-                ),
-            )
-            // 刚拍的照片直接进暗房：点缩略图即可继续精修
-            container.openMediaInEditor(uriStr)
+            lastSavedUri?.let { uri ->
+                lastCapturedThumb = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { input ->
+                            val bytes = input.readBytes()
+                            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = 16 }
+                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                        }
+                    }.getOrNull()
+                }
+                container.openMediaInEditor(uri)
+            }
             shutterFlash = true
             delay(80)
             shutterFlash = false
-            Toast.makeText(context, "已保存 ${activePreset?.name ?: "原片"}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "已保存 $savedCount/${captured.size} 张${activePreset?.name?.let { " · $it" } ?: ""}${if (settings.enableRawWhenSupported) "，DNG $savedRawCount/${captured.size}" else ""}", Toast.LENGTH_SHORT).show()
+          } finally {
+            isCapturingPhoto = false
+            countdownRemaining = 0
+          }
         }
     }
+
+    androidx.activity.compose.BackHandler(enabled = sheet != null) { sheet = null }
 
     LaunchedEffect(container, settings.volumeKeyAction) {
         container.hardwareKeyEvents.collect { keyCode ->
@@ -601,7 +746,11 @@ fun CameraScreen(
                 },
         ) {
             if (hasCameraPerm) {
-                AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+                if (glPreview != null) {
+                    AndroidView(factory = { glPreview }, modifier = Modifier.fillMaxSize())
+                } else {
+                    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+                }
 
                 // 观感提亮（只作用于屏幕，不影响成片）
                 ViewfinderLiftOverlay(lift = displayLift, modifier = Modifier.fillMaxSize())
@@ -950,8 +1099,13 @@ fun CameraScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(if (isRecordingVideo) RoundedCornerShape(12.dp) else CircleShape)
-                            .background(if (isRecordingVideo) AlertCrimson else Color.White)
-                            .clickable { triggerCapture() },
+                            .background(if (isRecordingVideo) AlertCrimson else if (isCapturingPhoto) TextMuted else Color.White)
+                            .semantics {
+                                contentDescription = if (isRecordingVideo) "停止录像" else if (captureMode == CameraCaptureMode.VIDEO) "开始录像" else "拍照"
+                                role = androidx.compose.ui.semantics.Role.Button
+                                if (isRecordingVideo) stateDescription = "正在录像"
+                            }
+                            .clickable(enabled = !isCapturingPhoto) { triggerCapture() },
                     )
                 }
 
@@ -1606,7 +1760,7 @@ private fun MoreSheetContent(
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "包围曝光会连续拍 3 张（-1 / 0 / +1 EV），便于后期合成；长按画面可隐藏全部控件。",
+            "包围曝光会连续拍 3 张（-2 / 0 / +2 EV），每帧独立保存，便于后期合成；长按画面可隐藏全部控件。",
             style = MaterialTheme.typography.labelSmall,
             color = TextMuted,
             modifier = Modifier.padding(vertical = 6.dp),

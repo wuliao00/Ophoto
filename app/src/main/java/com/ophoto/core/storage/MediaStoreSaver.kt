@@ -119,4 +119,28 @@ object MediaStoreSaver {
             tempFile.delete()
         }
     }
+
+    /** Move a CameraX RAW DNG to Downloads/Ophoto; the temporary file is always removed. */
+    suspend fun saveDngToDownloads(context: Context, dng: File): Uri? = withContext(Dispatchers.IO) {
+        if (!dng.isFile || dng.length() <= 0L) return@withContext null
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, dng.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/x-adobe-dng")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Ophoto")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values) ?: return@withContext null
+        try {
+            resolver.openOutputStream(uri)?.use { output -> dng.inputStream().use { it.copyTo(output) } }
+                ?: error("Unable to write DNG")
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            uri
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            null
+        } finally {
+            dng.delete()
+        }
+    }
 }

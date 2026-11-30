@@ -11,6 +11,8 @@ import com.ophoto.data.local.entity.EditHistoryEntity
 import com.ophoto.data.local.entity.FieldProgressEntity
 import com.ophoto.data.local.entity.FilterEntity
 import com.ophoto.engine.filter.FilterPreset
+import com.ophoto.engine.filter.FilterType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
@@ -23,10 +25,10 @@ class FilterRepository(
         if (rows.isEmpty()) {
             BuiltInPresets.ALL
         } else {
-            val mapped = rows.mapNotNull { entityToPreset(it) }
-            val existingIds = mapped.map { it.id }.toSet()
-            val missingBuiltIns = BuiltInPresets.ALL.filter { it.id !in existingIds }
-            mapped + missingBuiltIns
+            val visible = rows.mapNotNull { entityToPreset(it) }
+            val persistedIds = rows.mapTo(mutableSetOf()) { it.id }
+            val unpersistedBuiltIns = BuiltInPresets.ALL.filter { it.id !in persistedIds }
+            visible + unpersistedBuiltIns
         }
     }
 
@@ -57,8 +59,10 @@ class FilterRepository(
     }
 
     suspend fun deletePreset(preset: FilterPreset) {
-        if (preset.isBuiltIn) {
-            filterDao.setHidden(preset.id, true, System.currentTimeMillis())
+        val builtInMatch = BuiltInPresets.ALL.firstOrNull { it.id == preset.id }
+        if (preset.isBuiltIn || builtInMatch != null) {
+            // Even before automatic seeding, hide a persisted row so a later seed cannot resurrect it.
+            filterDao.upsert(presetToEntity(preset.copy(isHidden = true), "builtin"))
         } else {
             preset.lutPath?.let { path ->
                 runCatching { File(path).parentFile?.takeIf { it.name.startsWith("lut_") || it.name.startsWith("pack_") }?.deleteRecursively() }
@@ -98,7 +102,7 @@ class FilterRepository(
         )
     }
 
-    private fun entityToPreset(entity: FilterEntity): FilterPreset? {
+    private suspend fun entityToPreset(entity: FilterEntity): FilterPreset? {
         if (entity.isHidden) return null
         val builtInMatch = BuiltInPresets.ALL.firstOrNull { it.id == entity.id }
         if (builtInMatch != null && entity.source == "builtin") {
@@ -107,19 +111,37 @@ class FilterRepository(
                 sortOrder = entity.sortOrder,
             )
         }
-        val parsed = runCatching {
-            kotlinx.coroutines.runBlocking { importer.importFromTextPayload(entity.configJson) }
-        }.getOrNull()
+        val parsed = try {
+            importer.importFromTextPayload(entity.configJson)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         val base = (parsed as? com.ophoto.data.importer.ImportResult.Success)?.filter
-            ?: return builtInMatch
-        return base.copy(
+        // Keep an invalid user record visible and recoverable instead of silently deleting it from the UI.
+        return (base ?: recoverablePreset(entity, builtInMatch)).copy(
             id = entity.id,
             name = entity.name,
-            lutPath = entity.lutPath ?: base.lutPath,
-            previewPath = entity.previewPath ?: base.previewPath,
+            lutPath = entity.lutPath ?: base?.lutPath,
+            previewPath = entity.previewPath ?: base?.previewPath,
             isFavorite = entity.isFavorite,
             isBuiltIn = entity.source == "builtin",
             sortOrder = entity.sortOrder,
+            createdAt = entity.createdAt,
+        )
+    }
+
+    private fun recoverablePreset(entity: FilterEntity, builtInMatch: FilterPreset?): FilterPreset {
+        return builtInMatch?.copy(isBuiltIn = false) ?: FilterPreset(
+            id = entity.id,
+            name = entity.name,
+            type = runCatching { FilterType.valueOf(entity.type) }.getOrDefault(FilterType.BASIC_PARAMS),
+            author = entity.author,
+            version = entity.version,
+            lutPath = entity.lutPath,
+            previewPath = entity.previewPath,
+            isBuiltIn = entity.source == "builtin",
             createdAt = entity.createdAt,
         )
     }

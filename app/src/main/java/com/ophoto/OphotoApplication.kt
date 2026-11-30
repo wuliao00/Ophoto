@@ -12,6 +12,9 @@ import com.ophoto.data.repository.FilterRepository
 import com.ophoto.data.repository.MediaRepository
 import com.ophoto.engine.camera.CameraX2Engine
 import com.ophoto.engine.camera.ICameraEngine
+import com.ophoto.engine.camera.ExposureConfig
+import com.ophoto.engine.camera.FocusConfig
+import com.ophoto.engine.camera.WhiteBalanceConfig
 import com.ophoto.engine.filter.FilterEngineImpl
 import com.ophoto.engine.filter.IFilterEngine
 import com.ophoto.ui.camera.ViewfinderHost
@@ -31,12 +34,29 @@ data class FieldToCameraSetupCommand(
     val tipBanner: String,
 )
 
+/** 拍摄状态属于应用会话，而不是某个会被 Tab 重组销毁的 Composable。 */
+class CameraSessionState {
+    var captureMode = com.ophoto.engine.camera.CameraCaptureMode.PHOTO
+    var flashSetting = com.ophoto.engine.camera.FlashSetting.OFF
+    var timerSeconds = 0
+    var burstCount = 1
+    var bracketMode = false
+    var selectedPresetId: String? = null
+    var filterStrength = 0.85f
+    var userExposure = ExposureConfig()
+    var focusConfig = FocusConfig()
+    var wbConfig = WhiteBalanceConfig()
+    var activeCameraId: String? = null
+    var zoomRatio = 1f
+    var activeFieldBanner: String? = null
+}
+
 class OphotoContainer(appContext: Context) {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val database: OphotoDatabase = OphotoDatabase.getInstance(appContext)
     val preferences: AppPreferences = AppPreferences(appContext)
-    val filterImporter: FilterImporterImpl = FilterImporterImpl(appContext)
+    val filterImporter: FilterImporterImpl = FilterImporterImpl(appContext, currentAppVersion = BuildConfig.VERSION_NAME)
     val filterRepository: FilterRepository = FilterRepository(database.filterDao(), filterImporter)
     val mediaRepository: MediaRepository = MediaRepository(
         database.captureRecordDao(),
@@ -44,17 +64,18 @@ class OphotoContainer(appContext: Context) {
         database.fieldProgressDao(),
     )
     val cameraEngine: ICameraEngine = CameraX2Engine(appContext)
+    val captureLocationProvider = com.ophoto.core.location.CaptureLocationProvider(appContext)
     val filterEngine: IFilterEngine = FilterEngineImpl()
     val hardwareProfile: DeviceHardwareProfile by lazy { OppoDeviceInspector.inspect(appContext) }
 
     /** 取景会话共享宿主：跨页面切换时保留预览 View，消除二次绑定黑场。 */
     val viewfinderHost: ViewfinderHost = ViewfinderHost()
+    val cameraSession = CameraSessionState()
 
     private val _hardwareKeyEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val hardwareKeyEvents: SharedFlow<Int> = _hardwareKeyEvents
 
-    private val _fieldSetupCommands = MutableSharedFlow<FieldToCameraSetupCommand>(extraBufferCapacity = 2)
-    val fieldSetupCommands: SharedFlow<FieldToCameraSetupCommand> = _fieldSetupCommands
+    private val pendingFieldSetup = java.util.concurrent.atomic.AtomicReference<FieldToCameraSetupCommand?>()
 
     private val _editorMediaTarget = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val editorMediaTarget: SharedFlow<String> = _editorMediaTarget
@@ -79,8 +100,11 @@ class OphotoContainer(appContext: Context) {
     }
 
     fun applyFieldCardToCamera(command: FieldToCameraSetupCommand) {
-        _fieldSetupCommands.tryEmit(command)
+        pendingFieldSetup.set(command)
     }
+
+    /** 原子消费，冷启动可送达且不会被后续重组重复应用。 */
+    fun consumeFieldSetupCommand(): FieldToCameraSetupCommand? = pendingFieldSetup.getAndSet(null)
 
     fun openMediaInEditor(uriString: String) {
         lastCapturedMediaUri = uriString

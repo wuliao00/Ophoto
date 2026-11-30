@@ -6,7 +6,7 @@
 [![Stack](https://img.shields.io/badge/Kotlin%202.0-Compose%20%2B%20Camera2%20%2B%20OpenGL%20ES%203.0-E5B869)](app/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v1.8.1 Omni Muse Full Parity & One-Tap Templates 正式签名版 (`Ophoto-v1.8.1-release.apk`)**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
+> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v1.9.0 Steady Frame & Trusted Craft 正式签名版 (`Ophoto-v1.9.0-release.apk`)**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
 > **英文文档 / English README**: [README.en.md](README.en.md) · **架构与安全规范**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **浏览器实时光学预览台**: [`docs/web-studio/index.html`](docs/web-studio/index.html)
 
 **Ophoto**（包名：`com.ophoto`）是一款专为 **OPPO / OnePlus（一加）/ realme 真我（ColorOS 13–17 / OxygenOS / realme UI）** 深度打磨、同时完整兼容主流 Android 8.0+（API 26–35）机型的**专业光学相机、实时 3D LUT 胶片调色、系统大师模式悬浮窗与摄影现场助手一体化应用**。
@@ -41,8 +41,8 @@
 - **内置 12 款 100% 原创无商标风险色彩预设**：
   `青绿胶片`、`城市夜景`、`琥珀暖阳`、`银盐纪实`、`柔雾清透人像`、`海风青蓝`、`赤陶人文`、`森系微光`、`旧日暖笺`、`极简几何`、`食光暖味`、`雾银低反差`——每款预设同时内置实时渲染管线参数与 **OPPO 原生相机大师模式参考参数（底色 / 柔光 / 影调 / 饱和度 / 冷暖 / 青品 / 锐度 / 暗角 + ISO / 快门 / EV / 色温建议）**。
 - **沙盒安全滤镜导入与生态兼容（`FilterImporterImpl` + `FileSandboxValidator`）**：
-  - 原生支持 **`.cube` 3D LUT**（`LUT_3D_SIZE ≤ 64`、文件 `≤ 10MB`、防脚本注入校验）、**`.json` 参数包**、**`.filterpack` / `.zip` 标准滤镜包**（`manifest.json` + 版本兼容检查 + Zip-Slip 路径穿越拦截 + Zip 炸弹体积拦截 + 可执行/脚本载荷拦截）。
-  - 支持 **`OPHOTO1:` 离线口令与 25×25 光学二维码分享/导入**，并兼容社区大师预设 JSON 格式（`presets[].sections[].items[]`）无损解析映射。
+  - 原生支持 **`.cube` 3D LUT**（`LUT_3D_SIZE ≤ 64`、文件 `≤ 10MB`、防脚本注入校验）、**`.json` 参数包**、**`.filterpack` / `.zip` 标准滤镜包**（`manifest.json` + 版本兼容检查 + Zip-Slip 路径穿越拦截 + Zip 炸弹体积拦截 + 可执行/脚本载荷拦截）。沙盒上限以 `FileSandboxValidator` 为准：单文件/单条目 `10MB`、解压总量 `28MB`、最多 `32` 个条目。
+  - 支持 **`OPHOTO1:` 离线口令与标准 UTF-8 二维码分享/导入**（ZXing 编码，M 级容错），并兼容社区大师预设 JSON 格式（`presets[].sections[].items[]`）无损解析映射。
   - 支持将任意内置/自建滤镜**一键反向烘焙导出为标准 `.cube` 文件**，直接用于 DaVinci Resolve / Premiere Pro / Photoshop / 第三方相机。
 - **系统相机大师模式半透明悬浮窗（`MasterOverlayService`）**：
   - 通过 `SYSTEM_ALERT_WINDOW` 提供 **标准大师卡 / 紧凑胶囊 / 迷你悬浮球** 三种形态，支持手指自由拖拽避让取景主体、左右切换预设、一键拉起 ColorOS 系统原生相机，并内置 **ColorOS 14–17 侧载受限设置解锁指引**。
@@ -116,11 +116,19 @@ app/src/main/java/com/ophoto/
 # 运行全部 JUnit + Robolectric 单元测试、Android Lint 静态检查并构建 Debug APK
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 
-# 构建开启 R8 代码压缩与 Baseline Profile 的 Release APK
+# 构建包含 Baseline Profile 的 Release APK（当前不启用 R8 压缩或资源收缩）
 ./gradlew assembleRelease
 ```
 
 你也可以直接在 GitHub仓库 **Actions** 页面打开最新绿色工作流运行记录，下载构建产物 **`Ophoto-debug-apk`** 安装至 OPPO / 一加 / 真我或其他 Android 手机体验。
+
+### CI 与正式发布门禁
+
+- CI 运行 Robolectric/JUnit 单测、Debug/Release Lint、Debug APK、设备测试编译、Room schema 快照一致性检查，以及未压缩 Release APK 与 Baseline Profile 构建检查。
+- Robolectric 的 `android-all` 运行时缓存于 `~/.m2/repository/org/robolectric`；精确缓存命中后，CI 以 `-Drobolectric.offline=true` 禁用运行时网络下载，冷缓存只允许预热时联网。
+- 修改 `RELEASE_MANIFEST.json` 并推送到发布分支会触发 Release；工作流必须确认**同一提交**的 CI 已成功。手动触发也只能重试 manifest 对应版本，不能绕过 CI。
+- stable 发布必须配置 `OPHOTO_RELEASE_KEYSTORE_B64`、`OPHOTO_RELEASE_STORE_PASSWORD`、`OPHOTO_RELEASE_KEY_ALIAS`、`OPHOTO_RELEASE_KEY_PASSWORD`。缺少任何正式签名配置都会失败，绝不会生成临时 keystore 发布。还需配置 `OPHOTO_RELEASE_TOKEN`（Contents Write + Workflows Write）；GitHub 内置 `GITHUB_TOKEN` 无法在修改工作流的提交上自动创建 Release tag。
+- 已存在的 stable tag/Release 会被拒绝，不覆盖或替换已发资产。已有 stable 时，新 APK 证书必须与上一稳定版一致；首次发布则必须额外设置仓库变量 `OPHOTO_RELEASE_BASELINE_CERT_SHA256`（64 位十六进制），明确首个证书安全基线。当前默认沿用已公开 v1.8.1 的证书基线，防止临时证书漂移；如需改用长期正式证书，必须先显式规划旧版升级迁移，不能直接替换签名。
 
 ### 2. 浏览器实时光学工作室预览（Web Companion）
 无需 Android 编译环境即可在浏览器内体验实时 `.cube` 3D LUT 三线性插值、峰值对焦、斑马纹、悬浮窗参数联动、天文黄金时刻计算器与暗房曲线签注相框：

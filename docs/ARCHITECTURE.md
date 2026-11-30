@@ -14,7 +14,7 @@
 
 1. **单文件 `.cube` 校验**：体积上限 `10 MB`，`LUT_3D_SIZE` 严格限制在 `2..64`，逐行浮点范围校验并拦截 `<script`、`javascript:`、`runtime.exec` 等异常载荷。
 2. **压缩包 `.filterpack` / `.zip` 沙盒校验**：
-   - 压缩包上限 `50 MB`，解压总累计字节上限 `100 MB`，最大文件条目数 `64`（防 Zip Bomb）。
+   - 单个文件及压缩包内单个条目上限 `10 MB`，解压总累计字节上限 `28 MB`，最大文件条目数 `32`（防 Zip Bomb）；这些数值直接对应 `FileSandboxValidator.MAX_SINGLE_FILE_BYTES`、`MAX_ARCHIVE_TOTAL_BYTES`、`MAX_ARCHIVE_ENTRIES`。
    - 使用 `canonicalPath` 校验所有 `ZipEntry` 必须严格位于应用私有沙盒目录内部，拒绝 `../` 与反斜杠路径穿越（防 Zip-Slip）。
    - 拦截 `.apk` / `.dex` / `.so` / `.sh` / `.js` / `.py` / `.html` 等全部可执行与脚本扩展名。
    - 强制校验 `manifest.json` 的 `min_app_version` 版本兼容性，不通过时完整回滚临时目录并返回结构化错误码（`SECURITY_RISK` / `VERSION_NOT_COMPATIBLE` / `LUT_INVALID`）。

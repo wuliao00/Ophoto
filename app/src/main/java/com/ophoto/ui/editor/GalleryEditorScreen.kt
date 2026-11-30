@@ -1,5 +1,8 @@
 package com.ophoto.ui.editor
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -10,11 +13,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +57,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Gradient
-import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Palette
@@ -58,13 +65,9 @@ import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Undo
-import androidx.compose.material.icons.rounded.ViewModule
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -84,13 +87,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -100,6 +103,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,7 +131,6 @@ import com.ophoto.engine.metadata.MetadataEngine
 import com.ophoto.ui.theme.BrassGold
 import com.ophoto.ui.theme.ControlPillBg
 import com.ophoto.ui.theme.HairlineBorder
-import com.ophoto.ui.theme.InstrumentDeck
 import com.ophoto.ui.theme.ObsidianBg
 import com.ophoto.ui.theme.OpticalEmerald
 import com.ophoto.ui.theme.ShutterOrange
@@ -135,7 +140,6 @@ import com.ophoto.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -322,28 +326,43 @@ fun GalleryEditorScreen(
             scope.launch {
                 isExporting = true
                 var successCount = 0
-                withContext(Dispatchers.IO) {
-                    for ((idx, u) in uris.withIndex()) {
-                        batchProgress = idx + 1
-                        val (bmp, _) = loadBitmapFromUri(u)
-                        val cur = bmp ?: continue
-                        val out = runCatching { ImageProcessEngine.process(cur, recipe, activeExif) }.getOrDefault(cur)
-                        val saved = MediaStoreSaver.saveBitmapToGallery(
-                            context = context,
-                            bitmap = out,
-                            fileBaseName = "OPHOTO_BATCH_${System.currentTimeMillis()}_$idx",
-                            format = exportFormat,
-                            exifMetadata = activeExif,
-                            stripLocation = stripExifLocation,
-                        )
-                        if (saved != null) successCount++
-                        if (cur !== out && cur !== sourceBitmap) runCatching { cur.recycle() }
-                        if (out !== sourceBitmap && out !== cur) runCatching { out.recycle() }
+                val exportRecipe = recipe
+                try {
+                    withContext(Dispatchers.IO) {
+                        for ((idx, u) in uris.withIndex()) {
+                            batchProgress = idx + 1
+                            val (bmp, imageMetadata) = loadBitmapFromUri(u)
+                            val cur = bmp ?: continue
+                            var out: Bitmap? = null
+                            try {
+                                val itemMetadata = metadataForRecipe(imageMetadata, exportRecipe)
+                                out = runCatching {
+                                    ImageProcessEngine.process(cur, exportRecipe, itemMetadata)
+                                }.getOrDefault(cur)
+                                val saved = MediaStoreSaver.saveBitmapToGallery(
+                                    context = context,
+                                    bitmap = out,
+                                    fileBaseName = "OPHOTO_BATCH_${System.currentTimeMillis()}_$idx",
+                                    format = exportFormat,
+                                    exifMetadata = itemMetadata,
+                                    stripLocation = stripExifLocation,
+                                )
+                                if (saved != null) successCount++
+                            } finally {
+                                if (cur !== sourceBitmap) runCatching { cur.recycle() }
+                                if (out != null && out !== cur && out !== sourceBitmap) {
+                                    runCatching { out.recycle() }
+                                }
+                            }
+                        }
                     }
+                    Toast.makeText(context, "已批量导出 $successCount 张至 Pictures/Ophoto", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(context, "批量导出中断：${e.message ?: "请重试"}", Toast.LENGTH_LONG).show()
+                } finally {
+                    batchProgress = null
+                    isExporting = false
                 }
-                batchProgress = null
-                isExporting = false
-                Toast.makeText(context, "已批量导出 $successCount 张至 Pictures/Ophoto", Toast.LENGTH_LONG).show()
             }
         }
     } else null
@@ -544,7 +563,7 @@ fun GalleryEditorScreen(
                     Text(
                         "可以直接在示例上试滤镜，导入后即切换到你的照片",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.38f),
+                        color = TextMuted,
                     )
                 }
             }
@@ -600,6 +619,7 @@ fun GalleryEditorScreen(
                 OphotoIconButton(
                     onClick = { launchSinglePicker() },
                     icon = Icons.Rounded.AddPhotoAlternate,
+                    contentDescription = "从相册导入照片",
                     size = 38.dp,
                 )
                 Spacer(Modifier.width(10.dp))
@@ -614,7 +634,7 @@ fun GalleryEditorScreen(
                     Text(
                         imageResolutionText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.55f),
+                        color = TextSecondary,
                     )
                 }
                 if (isRendering) {
@@ -634,6 +654,7 @@ fun GalleryEditorScreen(
                         }
                     },
                     icon = Icons.Rounded.Undo,
+                    contentDescription = "撤销上一步编辑",
                     tint = if (undoStack.isNotEmpty()) TextPrimary else TextMuted,
                     size = 38.dp,
                 )
@@ -647,6 +668,7 @@ fun GalleryEditorScreen(
                         }
                     },
                     icon = Icons.Rounded.Redo,
+                    contentDescription = "重做编辑",
                     tint = if (redoStack.isNotEmpty()) TextPrimary else TextMuted,
                     size = 38.dp,
                 )
@@ -727,15 +749,20 @@ fun GalleryEditorScreen(
                             color = TextPrimary,
                         )
                         Spacer(Modifier.weight(1f))
-                        Text(
-                            "完成",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = BrassGold,
+                        Box(
                             modifier = Modifier
+                                .size(width = 64.dp, height = 48.dp)
                                 .clip(OphotoShape.Chip)
                                 .clickable { sheetVisible = false }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                        )
+                                .semantics { contentDescription = "完成当前工具调整" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "完成",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrassGold,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Column(
@@ -762,6 +789,25 @@ fun GalleryEditorScreen(
                                 onClearPreset = { pushRecipeUpdate(recipe.copy(preset = null)) },
                                 onStrength = { v -> pushRecipeUpdate(recipe.copy(presetStrength = v)) },
                                 onBatch = { launchBatchPicker() },
+                                onCopyRecipe = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    if (clipboard != null) {
+                                        clipboard.setPrimaryClip(
+                                            ClipData.newPlainText("Ophoto 当前配方", buildRecipeClipboardText(recipe)),
+                                        )
+                                        Toast.makeText(context, "已复制完整当前配方", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "系统剪贴板不可用", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onToggleFavorite = { preset ->
+                                    scope.launch {
+                                        runCatching { container.filterRepository.toggleFavorite(preset) }
+                                            .onFailure {
+                                                Toast.makeText(context, "收藏状态保存失败", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                },
                             )
                             DarkroomToolTab.OPTICAL -> OpticalToolsPanel(
                                 recipe = recipe,
@@ -927,7 +973,7 @@ fun GalleryEditorScreen(
                             Text(
                                 text = exifSummary,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.38f),
+                                color = TextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
@@ -943,7 +989,9 @@ fun GalleryEditorScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
+                            .height(48.dp)
+                            .clickable { chromeVisible = true }
+                            .semantics { contentDescription = "显示编辑工具栏" },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -951,8 +999,7 @@ fun GalleryEditorScreen(
                                 .width(44.dp)
                                 .height(4.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x59FFFFFF))
-                                .clickable { chromeVisible = true },
+                                .background(Color(0x59FFFFFF)),
                         )
                     }
                 }
@@ -984,7 +1031,7 @@ private fun RecentCapturesStrip(
         Text(
             "最近",
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.45f),
+            color = TextMuted,
         )
         Spacer(Modifier.width(10.dp))
         androidx.compose.foundation.lazy.LazyRow(
@@ -1130,7 +1177,10 @@ private fun FilterToolsPanel(
     onClearPreset: () -> Unit,
     onStrength: (Float) -> Unit,
     onBatch: () -> Unit,
+    onCopyRecipe: () -> Unit,
+    onToggleFavorite: (com.ophoto.engine.filter.FilterPreset) -> Unit,
 ) {
+    val context = LocalContext.current
     // Strength slider with numeric bubble
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
         Text("当前配方：${selectedPreset?.name ?: "原片无滤镜"}", style = MaterialTheme.typography.titleSmall, color = BrassGold, fontWeight = FontWeight.SemiBold)
@@ -1141,9 +1191,13 @@ private fun FilterToolsPanel(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("强度", style = MaterialTheme.typography.labelSmall, color = TextSecondary, modifier = Modifier.width(32.dp))
         Slider(value = strength, onValueChange = onStrength, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = BrassGold, activeTrackColor = BrassGold, inactiveTrackColor = ControlPillBg), modifier = Modifier.weight(1f))
-        IconButton(onClick = { onStrength(0.85f) }, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Rounded.History, contentDescription = "重置", tint = TextMuted, modifier = Modifier.size(16.dp))
-        }
+        OphotoIconButton(
+            onClick = { onStrength(0.85f) },
+            icon = Icons.Rounded.History,
+            contentDescription = "将预设强度重置为 85%",
+            tint = TextMuted,
+            size = 28.dp,
+        )
     }
 
     // Filmstrip: create tiny thumb for preview (use downsampled source)
@@ -1180,7 +1234,18 @@ private fun FilterToolsPanel(
                 isSelected = selectedPreset?.id == preset.id,
                 preview = preview,
                 accent = accent,
-                onClick = { onSelectPreset(preset) }
+                onClick = { onSelectPreset(preset) },
+                onLongClick = {
+                    onToggleFavorite(preset)
+                    val p = preset.params
+                    Toast.makeText(
+                        context,
+                        "${if (preset.isFavorite) "已取消收藏" else "已收藏"}「${preset.name}」\n" +
+                            "EV ${p.exposureEv} · 对比 ${p.contrast} · 饱和 ${p.saturation} · 色温 ${p.temperature}\n" +
+                            "高光 ${p.highlights} · 阴影 ${p.shadows} · 颗粒 ${p.grainStrength} · 暗角 ${p.vignette}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                },
             )
         }
     }
@@ -1192,7 +1257,7 @@ private fun FilterToolsPanel(
             Spacer(Modifier.width(6.dp))
             Text("批量套用至多张", color = OpticalEmerald, style = MaterialTheme.typography.labelMedium)
         }
-        OutlinedButton(onClick = { }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(vertical = 9.dp)) {
+        OutlinedButton(onClick = onCopyRecipe, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(vertical = 9.dp)) {
             Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = BrassGold, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("复制当前配方", color = BrassGold, style = MaterialTheme.typography.labelMedium)
@@ -1201,6 +1266,7 @@ private fun FilterToolsPanel(
     Text("提示：轻点胶片卡切换，长按可收藏与查看参数详情；批量将对所选相册照片套用同一滤镜+曲线+HSL+裁剪设定", style = MaterialTheme.typography.labelSmall, color = TextMuted)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FilterThumbnailCard(
     name: String,
@@ -1209,6 +1275,7 @@ private fun FilterThumbnailCard(
     preview: Bitmap,
     accent: Color,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -1216,7 +1283,11 @@ private fun FilterThumbnailCard(
             .clip(RoundedCornerShape(12.dp))
             .background(if (isSelected) accent.copy(alpha = 0.18f) else ControlPillBg)
             .border(if (isSelected) 1.5.dp else 1.dp, if (isSelected) accent else HairlineBorder, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = if (onLongClick == null) null else "收藏并查看参数",
+            )
             .padding(5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -1536,6 +1607,11 @@ private fun ProCurvePad(
 ) {
     val lut = remember(points) { ImageProcessEngine.buildCurveLut256(points) }
     var draggingIdx by remember { mutableIntStateOf(-1) }
+    val latestPoints by rememberUpdatedState(points)
+    val latestUpdate by rememberUpdatedState(onUpdatePoints)
+    val density = LocalDensity.current
+    val curvePaddingPx = with(density) { 10.dp.toPx() }
+    val hitRadiusPx = with(density) { 24.dp.toPx() }
 
     Box(
         modifier = Modifier
@@ -1544,16 +1620,49 @@ private fun ProCurvePad(
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF0A0D14))
             .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-            // 单一 pointerInput 同时处理点击与拖拽，避免双 pointerInput 抢占冲突导致手势失效/闪退
-            .pointerInput(points) {
-                // 使用 awaitPointerEventScope 实现轻量拖拽 + 点击兼容，此处简化为点击为主，拖拽通过同一手势流处理
-                detectTapGestures { offset ->
-                    val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val ny = (1f - offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val nearest = points.indices.minByOrNull { i -> abs(points[i].x - nx) } ?: return@detectTapGestures
-                    val next = points.toMutableList()
-                    next[nearest] = CurvePoint(points[nearest].x, ny)
-                    onUpdatePoints(next)
+            .semantics { contentDescription = "影调曲线，拖动控制点调整明暗" }
+            // 手势期间读取最新曲线，参数重组不会中断当前拖动。
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val index = findCurvePointIndex(
+                        points = latestPoints,
+                        touchX = down.position.x,
+                        touchY = down.position.y,
+                        width = size.width.toFloat(),
+                        height = size.height.toFloat(),
+                        paddingPx = curvePaddingPx,
+                        hitRadiusPx = hitRadiusPx,
+                    )
+                    if (index < 0) return@awaitEachGesture
+                    down.consume()
+                    draggingIdx = index
+                    fun updateAt(x: Float, y: Float) {
+                        val drawWidth = (size.width - curvePaddingPx * 2f).coerceAtLeast(1f)
+                        val drawHeight = (size.height - curvePaddingPx * 2f).coerceAtLeast(1f)
+                        latestUpdate(
+                            moveCurvePoint(
+                                points = latestPoints,
+                                index = index,
+                                requestedX = (x - curvePaddingPx) / drawWidth,
+                                requestedY = 1f - (y - curvePaddingPx) / drawHeight,
+                            ),
+                        )
+                    }
+                    val dragStart = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                        change.consume()
+                        updateAt(change.position.x, change.position.y)
+                    }
+                    if (dragStart != null) {
+                        drag(dragStart.id) { change ->
+                            change.consume()
+                            updateAt(change.position.x, change.position.y)
+                        }
+                    } else {
+                        // 未达到拖动阈值时仍保留原来的轻点调节行为。
+                        updateAt(down.position.x, down.position.y)
+                    }
+                    draggingIdx = -1
                 }
             }
     ) {
@@ -1925,21 +2034,6 @@ private fun GlassBadge(text: String, color: Color = Color(0xCC0B0D12), textColor
     ) {
         icon?.let { Icon(it, contentDescription = null, tint = BrassGold, modifier = Modifier.size(12.dp)) }
         Text(text, style = MaterialTheme.typography.labelSmall, color = textColor, fontSize = 10.sp, maxLines = 1)
-    }
-}
-
-@Composable
-private fun GlassIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, active: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(if (active) BrassGold else Color(0xCC0B0D12))
-            .border(0.8.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = if (active) ObsidianBg else TextPrimary, modifier = Modifier.size(14.dp))
     }
 }
 

@@ -54,7 +54,7 @@ object MetadataEngine {
     ) {
         runCatching {
             val exif = ExifInterface(file)
-            exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Ophoto 1.0")
+            exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Ophoto ${com.ophoto.BuildConfig.VERSION_NAME}")
             exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, LocalDateTime.now().format(EXIF_DATE_FMT))
 
             if (metadata != null) {
@@ -111,6 +111,7 @@ object MetadataEngine {
             val fNum = exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 1.8).toFloat()
             val eq35 = exif.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 24)
             val focalReal = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 5.6).toFloat()
+            val latLong = exif.latLong
             CaptureExifMetadata(
                 make = make,
                 model = model,
@@ -119,6 +120,8 @@ object MetadataEngine {
                 aperture = fNum,
                 focalLengthMm = focalReal,
                 focalLength35mm = if (eq35 > 0) eq35 else 24,
+                latitude = latLong?.getOrNull(0),
+                longitude = latLong?.getOrNull(1),
             )
         }.getOrDefault(CaptureExifMetadata())
     }

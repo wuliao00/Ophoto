@@ -24,6 +24,39 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric downloads android-all jars outside Gradle's dependency cache.
+      # A warm cache is used in strict offline mode; a cold cache is saved before
+      # lint/APK steps so a later failure cannot discard the downloaded runtime.
+      - name: Restore Robolectric android-all runtime cache
+        id: robolectric-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-4.14.1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-4.14.1-
+            robolectric-${{ runner.os }}-
+
+      - name: Run unit tests (offline when Robolectric cache is warm)
+        env:
+          ROBOLECTRIC_CACHE_HIT: ${{ steps.robolectric-cache.outputs.cache-hit }}
+        run: |
+          set -o pipefail
+          if [ "$ROBOLECTRIC_CACHE_HIT" = "true" ]; then
+            echo "Robolectric runtime cache hit: runtime network fetching is disabled."
+            ./gradlew testDebugUnitTest -Drobolectric.offline=true --stacktrace 2>&1 | tee /tmp/gradlew-output.log
+          else
+            echo "Robolectric runtime cache miss: warming android-all artifacts once."
+            ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee /tmp/gradlew-output.log
+          fi
+
+      - name: Save Robolectric android-all runtime cache
+        if: ${{ !cancelled() && steps.robolectric-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-cache.outputs.cache-primary-key }}
+
       - name: Prepare debug keystore (use repository secret if provided)
         env:
           SIGNING_KEY_B64: ${{ secrets.OPHOTO_DEBUG_KEYSTORE_B64 }}
@@ -33,10 +66,10 @@ jobs:
             echo "OPHOTO_DEBUG_KEYSTORE=$RUNNER_TEMP/ophoto-debug.keystore" >> "$GITHUB_ENV"
           fi
 
-      - name: Run unit tests, lint, debug APK & instrumented test compilation
+      - name: Run debug/release lint, debug APK & instrumented test compilation
         run: |
           set -o pipefail
-          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --stacktrace 2>&1 | tee /tmp/gradlew-output.log
+          ./gradlew lintDebug lintRelease assembleDebug assembleDebugAndroidTest --stacktrace 2>&1 | tee -a /tmp/gradlew-output.log
 
       - name: Dump Gradle output on failure
         if: failure()
@@ -100,7 +133,7 @@ jobs:
           git diff --exit-code -- app/schemas/
           test -z "$(git ls-files --others --exclude-standard app/schemas/)"
 
-      - name: Assemble ProGuard/R8 release APK & verify baseline profile
+      - name: Assemble non-minified release APK & verify baseline profile
         run: |
           set -o pipefail
           ./gradlew assembleRelease --no-daemon 2>&1 | tee /tmp/release-build.log

@@ -1,49 +1,33 @@
 package com.ophoto.ui.filter
 
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.nio.charset.StandardCharsets
-import java.util.zip.CRC32
 
 /**
- * Compact Offline Recipe Optical Matrix Generator:
- * Encodes an `OPHOTO1:` preset share code into a deterministic high-contrast 25x25 optical matrix
- * with standard finder corners + CRC32 verification bits for instant face-to-face preset sharing.
+ * Standards-compliant offline QR recipe codec (ZXing, UTF-8, error correction M).
+ * The QR can be read by a normal scanner; importing the decoded OPHOTO1 payload remains in FilterImporter.
  */
 object QrRecipeCodec {
 
     const val MATRIX_SIZE = 25
 
     fun encodeVisualMatrix(shareCode: String): Array<BooleanArray> {
-        val bytes = shareCode.toByteArray(StandardCharsets.UTF_8)
-        val crc = CRC32().apply { update(bytes) }.value
-        val grid = Array(MATRIX_SIZE) { BooleanArray(MATRIX_SIZE) }
-
-        drawFinderPattern(grid, 0, 0)
-        drawFinderPattern(grid, MATRIX_SIZE - 7, 0)
-        drawFinderPattern(grid, 0, MATRIX_SIZE - 7)
-
-        // Timing pattern rows/columns
-        for (i in 8 until MATRIX_SIZE - 8) {
-            val bit = i % 2 == 0
-            grid[6][i] = bit
-            grid[i][6] = bit
-        }
-
-        var bitCursor = 0
-        val totalBits = bytes.size * 8
-        for (y in 0 until MATRIX_SIZE) {
-            for (x in 0 until MATRIX_SIZE) {
-                if (isReservedModule(x, y)) continue
-                val bit = if (bitCursor < totalBits) {
-                    val b = bytes[bitCursor / 8].toInt() and 0xFF
-                    ((b ushr (7 - (bitCursor % 8))) and 1) == 1
-                } else {
-                    (((crc ushr (bitCursor % 32)) xor (x * 13L + y * 7L)) and 1L) == 1L
-                }
-                grid[y][x] = bit
-                bitCursor++
-            }
-        }
-        return grid
+        require(shareCode.toByteArray(StandardCharsets.UTF_8).size <= 1024) { "Share code is too long" }
+        val qr = QRCodeWriter().encode(
+            shareCode,
+            BarcodeFormat.QR_CODE,
+            0,
+            0,
+            mapOf(
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                EncodeHintType.MARGIN to 0,
+            ),
+        )
+        return Array(qr.height) { y -> BooleanArray(qr.width) { x -> qr.get(x, y) } }
     }
 
     private fun isReservedModule(x: Int, y: Int): Boolean {

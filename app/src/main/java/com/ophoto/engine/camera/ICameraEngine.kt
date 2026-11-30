@@ -5,6 +5,36 @@ import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
 import com.ophoto.core.device.PhysicalLensSpec
 import com.ophoto.engine.filter.FilterConfig
+import kotlinx.coroutines.flow.StateFlow
+
+data class CaptureFrame(
+    val bitmap: Bitmap,
+    val width: Int = bitmap.width,
+    val height: Int = bitmap.height,
+    val evCompensation: Float = 0f,
+    val captureIndex: Int = 0,
+    val rawDngPath: String? = null,
+)
+
+data class VideoRecordingState(
+    val isRecording: Boolean = false,
+    val startedAtMillis: Long = 0L,
+    val result: VideoResult? = null,
+)
+
+object CapturePlan {
+    const val BRAKET_STEP_EV = 2f
+    val bracketOffsets = listOf(-BRAKET_STEP_EV, 0f, BRAKET_STEP_EV)
+
+    fun frameCount(config: CaptureConfig): Int = when {
+        config.bracketStops -> bracketOffsets.size
+        config.burstCount > 1 -> config.burstCount.coerceIn(2, 10)
+        else -> 1
+    }
+
+    fun evForFrame(config: CaptureConfig, index: Int): Float =
+        if (config.bracketStops) bracketOffsets[index.coerceIn(0, 2)] else config.exposure.evCompensation
+}
 
 enum class CameraCaptureMode(val label: String) {
     PHOTO("拍照"),
@@ -124,6 +154,7 @@ data class PhotoResult(
     val height: Int,
     val capturedCount: Int = 1,
     val errorMessage: String? = null,
+    val frames: List<CaptureFrame> = bitmap?.let { listOf(CaptureFrame(it, width, height)) } ?: emptyList(),
 )
 
 data class VideoResult(
@@ -136,6 +167,7 @@ data class VideoResult(
  * Standard Camera Engine contract per Doc §5.
  */
 interface ICameraEngine {
+    val recordingState: StateFlow<VideoRecordingState>
     suspend fun bindSession(
         lifecycleOwner: LifecycleOwner,
         surfaceProvider: Preview.SurfaceProvider,

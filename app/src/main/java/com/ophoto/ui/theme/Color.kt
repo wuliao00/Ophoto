@@ -28,7 +28,7 @@ val MaterialHairline = Color(0x1FFFFFFF)    // 材质高光边（1px 顶部反�
 
 /* ── 品牌强调色（唯一） ── */
 val BrassGold = Color(0xFFE5B869)           // 主强调：可操作 / 选中
-val BrassGoldDim = Color(0xFF9C7C42)        // 强调色的静息态
+val BrassGoldDim = Color(0xFFC09B5D)        // 强调色的静息态（近黑背景上仍保持清晰可读）
 val BrassGoldSoft = Color(0xFFE5B869).copy(alpha = 0.14f)
 val BrassGoldGlow = Color(0xFFE5B869).copy(alpha = 0.10f)
 val ShutterOrange = Color(0xFFFF6A2B)       // 快门橙（仅快门 / 录制）
@@ -52,7 +52,7 @@ val GlassBorder = Color(0x1AFFFFFF)
 /* ── 文字层级（Clarity：高对比、只有三级） ── */
 val TextPrimary = Color(0xFFF5F6F8)         // 主信息（对 #08090B 对比度 ~18:1）
 val TextSecondary = Color(0xFFA0A4AD)       // 次信息（~7:1）
-val TextMuted = Color(0xFF6B7078)           // 辅助说明（~4.6:1，仅用于非关键文字）
+val TextMuted = Color(0xFF858B95)           // 辅助说明：近黑与控件底色上均满足正文对比度
 val TextOnAccent = Color(0xFF0A0B0D)        // 金底上的文字
 val TextBrass = Color(0xFFE5B869)
 

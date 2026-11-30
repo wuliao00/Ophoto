@@ -28,6 +28,9 @@ class GlFilterShaderProgram {
     private var lutTextureId = 0
     private var hasValidLut = false
     private var lutSize = 17
+    private val lutDomainMin = FloatArray(3)
+    private val lutDomainSpan = floatArrayOf(1f, 1f, 1f)
+    private val uniformLocations = mutableMapOf<String, Int>()
 
     private val quadCoords: FloatBuffer = ByteBuffer
         .allocateDirect(QUAD_VERTICES.size * 4)
@@ -54,6 +57,17 @@ class GlFilterShaderProgram {
         GLES30.glAttachShader(programId, vertexShader)
         GLES30.glAttachShader(programId, fragmentShader)
         GLES30.glLinkProgram(programId)
+        GLES30.glDeleteShader(vertexShader)
+        GLES30.glDeleteShader(fragmentShader)
+        val linkStatus = IntArray(1)
+        GLES30.glGetProgramiv(programId, GLES30.GL_LINK_STATUS, linkStatus, 0)
+        if (linkStatus[0] == 0) {
+            val message = GLES30.glGetProgramInfoLog(programId)
+            GLES30.glDeleteProgram(programId)
+            programId = 0
+            throw IllegalStateException("实时滤镜着色器链接失败: $message")
+        }
+        uniformLocations.clear()
 
         val texHandles = IntArray(1)
         GLES30.glGenTextures(1, texHandles, 0)
@@ -75,6 +89,10 @@ class GlFilterShaderProgram {
         }
         val rgbaBuffer = lut.toRgbaByteBuffer()
         lutSize = lut.size
+        for (channel in 0..2) {
+            lutDomainMin[channel] = lut.domainMin[channel]
+            lutDomainSpan[channel] = (lut.domainMax[channel] - lut.domainMin[channel]).coerceAtLeast(1e-5f)
+        }
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTextureId)
         GLES30.glTexImage3D(
             GLES30.GL_TEXTURE_3D,
@@ -115,51 +133,53 @@ class GlFilterShaderProgram {
         GLES30.glEnableVertexAttribArray(texLoc)
         GLES30.glVertexAttribPointer(texLoc, 2, GLES30.GL_FLOAT, false, 0, texCoords)
 
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(programId, "uTexMatrix"), 1, false, texMatrix, 0)
+        GLES30.glUniformMatrix4fv(uniform("uTexMatrix"), 1, false, texMatrix, 0)
         GLES30.glUniform2f(
-            GLES30.glGetUniformLocation(programId, "uTexelSize"),
+            uniform("uTexelSize"),
             1f / viewportWidth.coerceAtLeast(1),
             1f / viewportHeight.coerceAtLeast(1),
         )
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uStrength"), strength.coerceIn(0f, 1f))
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uExposureEv"), params.exposureEv)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uContrast"), 1f + params.contrast / 100f * 0.65f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uSaturation"), (1f + params.saturation / 100f).coerceAtLeast(0f))
+        GLES30.glUniform1f(uniform("uStrength"), strength.coerceIn(0f, 1f))
+        GLES30.glUniform1f(uniform("uExposureEv"), params.exposureEv)
+        GLES30.glUniform1f(uniform("uContrast"), 1f + params.contrast / 100f * 0.65f)
+        GLES30.glUniform1f(uniform("uSaturation"), (1f + params.saturation / 100f).coerceAtLeast(0f))
         GLES30.glUniform2f(
-            GLES30.glGetUniformLocation(programId, "uWbShift"),
+            uniform("uWbShift"),
             params.temperature / 100f * 0.14f,
             params.tint / 100f * 0.10f,
         )
 
         val hiRgb = FilterEngineImpl.parseHexRgb(params.highlightTintHex)
         val shRgb = FilterEngineImpl.parseHexRgb(params.shadowTintHex)
-        GLES30.glUniform3fv(GLES30.glGetUniformLocation(programId, "uHighlightTint"), 1, hiRgb, 0)
-        GLES30.glUniform3fv(GLES30.glGetUniformLocation(programId, "uShadowTint"), 1, shRgb, 0)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uCastMix"), params.colorCastStrength / 100f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uVignette"), params.vignette / 100f * 0.62f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uGrain"), params.grainStrength / 100f * 0.08f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uFade"), params.fade / 100f * 0.11f)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uMonochrome"), if (params.monochrome) 1 else 0)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uHasLut"), if (hasValidLut) 1 else 0)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uLutSize"), lutSize.toFloat())
+        GLES30.glUniform3fv(uniform("uHighlightTint"), 1, hiRgb, 0)
+        GLES30.glUniform3fv(uniform("uShadowTint"), 1, shRgb, 0)
+        GLES30.glUniform1f(uniform("uCastMix"), params.colorCastStrength / 100f)
+        GLES30.glUniform1f(uniform("uVignette"), params.vignette / 100f * 0.62f)
+        GLES30.glUniform1f(uniform("uGrain"), params.grainStrength / 100f * 0.08f)
+        GLES30.glUniform1f(uniform("uFade"), params.fade / 100f * 0.11f)
+        GLES30.glUniform1i(uniform("uMonochrome"), if (params.monochrome) 1 else 0)
+        GLES30.glUniform1i(uniform("uHasLut"), if (hasValidLut) 1 else 0)
+        GLES30.glUniform1f(uniform("uLutSize"), lutSize.toFloat())
+        GLES30.glUniform3fv(uniform("uLutDomainMin"), 1, lutDomainMin, 0)
+        GLES30.glUniform3fv(uniform("uLutDomainSpan"), 1, lutDomainSpan, 0)
 
         val peakingEnabled = peakingColor != FocusPeakingColor.OFF
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uEnablePeaking"), if (peakingEnabled) 1 else 0)
-        GLES30.glUniform3fv(GLES30.glGetUniformLocation(programId, "uPeakingColor"), 1, peakingColor.rgb, 0)
+        GLES30.glUniform1i(uniform("uEnablePeaking"), if (peakingEnabled) 1 else 0)
+        GLES30.glUniform3fv(uniform("uPeakingColor"), 1, peakingColor.rgb, 0)
         GLES30.glUniform1f(
-            GLES30.glGetUniformLocation(programId, "uPeakingThreshold"),
+            uniform("uPeakingThreshold"),
             (0.32f - peakingSensitivity.coerceIn(0f, 1f) * 0.22f),
         )
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uEnableZebra"), if (enableZebra) 1 else 0)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uTime"), frameTimeSec)
+        GLES30.glUniform1i(uniform("uEnableZebra"), if (enableZebra) 1 else 0)
+        GLES30.glUniform1f(uniform("uTime"), frameTimeSec)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uCameraTex"), 0)
+        GLES30.glUniform1i(uniform("uCameraTex"), 0)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTextureId)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uLutTex"), 1)
+        GLES30.glUniform1i(uniform("uLutTex"), 1)
 
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
@@ -167,7 +187,14 @@ class GlFilterShaderProgram {
         GLES30.glDisableVertexAttribArray(texLoc)
     }
 
+    /** Uniform 地址只在链接后查询一次，避免每帧进行昂贵的 GL 名称查找。 */
+    private fun uniform(name: String): Int = uniformLocations.getOrPut(name) {
+        GLES30.glGetUniformLocation(programId, name)
+    }
+
     fun release() {
+        uniformLocations.clear()
+        hasValidLut = false
         if (lutTextureId != 0) {
             GLES30.glDeleteTextures(1, intArrayOf(lutTextureId), 0)
             lutTextureId = 0
@@ -182,6 +209,13 @@ class GlFilterShaderProgram {
         val shader = GLES30.glCreateShader(type)
         GLES30.glShaderSource(shader, source)
         GLES30.glCompileShader(shader)
+        val status = IntArray(1)
+        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            val message = GLES30.glGetShaderInfoLog(shader)
+            GLES30.glDeleteShader(shader)
+            throw IllegalStateException("实时滤镜着色器编译失败: $message")
+        }
         return shader
     }
 
@@ -236,6 +270,8 @@ class GlFilterShaderProgram {
             uniform int uMonochrome;
             uniform int uHasLut;
             uniform float uLutSize;
+            uniform vec3 uLutDomainMin;
+            uniform vec3 uLutDomainSpan;
             uniform int uEnablePeaking;
             uniform vec3 uPeakingColor;
             uniform float uPeakingThreshold;
@@ -266,7 +302,8 @@ class GlFilterShaderProgram {
                 if (uHasLut == 1) {
                     float scale = (uLutSize - 1.0) / uLutSize;
                     float offset = 0.5 / uLutSize;
-                    col = texture(uLutTex, col * scale + offset).rgb;
+                    vec3 domainColor = clamp((col - uLutDomainMin) / uLutDomainSpan, 0.0, 1.0);
+                    col = texture(uLutTex, domainColor * scale + offset).rgb;
                 }
 
                 if (uCastMix > 0.001) {
