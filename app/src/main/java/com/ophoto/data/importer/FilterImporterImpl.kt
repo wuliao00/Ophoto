@@ -2,6 +2,7 @@ package com.ophoto.data.importer
 
 import android.content.Context
 import android.net.Uri
+import com.ophoto.BuildConfig
 import com.ophoto.core.security.FileSandboxValidator
 import com.ophoto.core.security.SandboxResult
 import com.ophoto.core.security.SandboxViolation
@@ -32,12 +33,13 @@ import java.util.UUID
 class FilterImporterImpl(
     private val storageRoot: File,
     private val contentResolverProvider: (() -> android.content.ContentResolver)? = null,
-    private val currentAppVersion: String = "1.0.0",
+    private val currentAppVersion: String = BuildConfig.VERSION_NAME,
 ) : IFilterImporter {
 
-    constructor(context: Context) : this(
+    constructor(context: Context, currentAppVersion: String = BuildConfig.VERSION_NAME) : this(
         storageRoot = File(context.filesDir, "filters").apply { mkdirs() },
         contentResolverProvider = { context.contentResolver },
+        currentAppVersion = currentAppVersion,
     )
 
     override suspend fun importFromUri(uri: Uri, displayNameHint: String?): ImportResult = withContext(Dispatchers.IO) {
