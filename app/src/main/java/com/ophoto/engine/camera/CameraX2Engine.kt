@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
@@ -47,7 +48,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
+import java.io.File
+import java.util.concurrent.Executors
 import kotlin.math.ln
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Production CameraX + Camera2Interop Engine (Doc §4.1, §5, §8):
@@ -67,6 +74,17 @@ class CameraX2Engine(
     private var activeRecording: Recording? = null
     private var videoStartMillis: Long = 0L
     private var videoFinishDeferred: CompletableDeferred<VideoResult>? = null
+    private val captureMutex = kotlinx.coroutines.sync.Mutex()
+    private val _recordingState = kotlinx.coroutines.flow.MutableStateFlow(VideoRecordingState())
+    override val recordingState: kotlinx.coroutines.flow.StateFlow<VideoRecordingState> = _recordingState
+    var mirrorFrontCamera: Boolean = true
+    /** RAW+JPEG 必须在创建 ImageCapture 用例时配置，不能在已绑定实例上临时切换。 */
+    var rawOutputRequested: Boolean = false
+    var videoResolutionTag: String = "1080P 60fps"
+    var videoStabilization: Boolean = true
+    private val captureDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "OphotoCapture").apply { priority = Thread.NORM_PRIORITY - 1 }
+    }.asCoroutineDispatcher()
 
     private var lastLifecycleOwner: LifecycleOwner? = null
     private var lastSurfaceProvider: Preview.SurfaceProvider? = null
@@ -115,6 +133,9 @@ class CameraX2Engine(
         // 注意：CameraX 不允许同时设置 target aspect ratio 与 target resolution。
         fun buildImageCapture(highRes: Boolean): ImageCapture = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setOutputFormat(
+                if (rawOutputRequested) ImageCapture.OUTPUT_FORMAT_RAW_JPEG else ImageCapture.OUTPUT_FORMAT_JPEG,
+            )
             .apply {
                 if (highRes) {
                     setTargetResolution(Size(4000, 3000))
@@ -125,12 +146,15 @@ class CameraX2Engine(
             .build()
 
         val qualitySelector = QualitySelector.fromOrderedList(
-            listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD),
+            listOf(requestedVideoQuality(), Quality.FHD, Quality.HD, Quality.SD).distinct(),
             FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
         )
-        val videoCapture = VideoCapture.withOutput(
+        val videoCapture = VideoCapture.Builder(
             Recorder.Builder().setQualitySelector(qualitySelector).build(),
-        )
+        ).apply {
+            setVideoStabilizationEnabled(videoStabilization)
+            if (videoResolutionTag.contains("60")) setTargetFrameRate(android.util.Range(60, 60))
+        }.build()
 
         // 逐级降级绑定：预览必须是第一优先级，宁可放弃录像/高分辨率也不能黑屏。
         var preview = buildPreview()
@@ -139,6 +163,7 @@ class CameraX2Engine(
         var videoAvailable = false
         var highResPhoto = true
         var degradedReason: String? = null
+        var successfulLabel: String? = null
 
         val attempts: List<Pair<String, suspend () -> Camera>> = listOf(
             "UHD_PHOTO_AND_VIDEO" to {
@@ -170,6 +195,7 @@ class CameraX2Engine(
         for ((label, attempt) in attempts) {
             try {
                 bound = attempt()
+                successfulLabel = label
                 videoAvailable = label != "PHOTO_ONLY" && label != "PREVIEW_ONLY"
                 if (label != "UHD_PHOTO_AND_VIDEO" && degradedReason == null) {
                     degradedReason = "已降级为 $label 模式"
@@ -193,11 +219,16 @@ class CameraX2Engine(
 
         activeCamera = camera
         previewUseCase = preview
-        imageCaptureUseCase = imageCapture
+        val photoAvailable = successfulLabel != "PREVIEW_ONLY"
+        imageCaptureUseCase = if (photoAvailable) imageCapture else null
         videoCaptureUseCase = if (videoAvailable) videoCapture else null
         lastBinding = CameraBindingResult(
-            sessionLabel = if (videoAvailable) "照片 + 录像" else "仅照片",
-            photoAvailable = true,
+            sessionLabel = when {
+                photoAvailable && videoAvailable -> "照片 + 录像"
+                photoAvailable -> "仅照片"
+                else -> "仅预览"
+            },
+            photoAvailable = photoAvailable,
             videoAvailable = videoAvailable,
             highResolutionPhoto = highResPhoto,
             degradedReason = degradedReason,
@@ -258,103 +289,198 @@ class CameraX2Engine(
         activeRecording = null
         cameraProvider?.unbindAll()
         activeCamera = null
+        imageCaptureUseCase = null
+        videoCaptureUseCase = null
+        previewUseCase = null
+        lastLifecycleOwner = null
+        lastSurfaceProvider = null
+        _recordingState.value = VideoRecordingState()
     }
 
-    override suspend fun takePhoto(config: CaptureConfig): PhotoResult {
+    override suspend fun takePhoto(config: CaptureConfig): PhotoResult = captureMutex.withLock {
         val capture = imageCaptureUseCase
-            ?: return PhotoResult(null, 0, 0, 0, "相机尚未就绪")
-
-        capture.flashMode = when (config.flashMode) {
-            FlashSetting.OFF -> ImageCapture.FLASH_MODE_OFF
-            FlashSetting.AUTO -> ImageCapture.FLASH_MODE_AUTO
-            FlashSetting.ON -> ImageCapture.FLASH_MODE_ON
-            FlashSetting.TORCH -> ImageCapture.FLASH_MODE_OFF
+            ?: return@withLock PhotoResult(null, 0, 0, 0, "当前仅支持预览，请重试或更换镜头")
+        val rawSupported = config.enableRaw && activeCamera?.cameraInfo?.let {
+            ImageCapture.getImageCaptureCapabilities(it).supportedOutputFormats.contains(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+        } == true
+        if (config.enableRaw && !rawSupported) {
+            return@withLock PhotoResult(null, 0, 0, 0, "此镜头不支持 RAW + JPEG，未将 JPEG 冒充 RAW")
         }
-        activeCamera?.cameraControl?.enableTorch(config.flashMode == FlashSetting.TORCH)
-
-        setExposure(config.exposure)
-        setFocus(config.focus)
-        setWhiteBalance(config.whiteBalance)
-
-        val framesToCapture = when {
-            config.bracketStops -> 3
-            config.burstCount > 1 -> config.burstCount.coerceIn(2, 10)
-            else -> 1
-        }
-
-        var primaryBitmap: Bitmap? = null
-        var successFrames = 0
-        val bracketOffsets = listOf(-2f, 0f, 2f)
-
-        for (index in 0 until framesToCapture) {
-            if (config.bracketStops) {
-                setExposure(config.exposure.copy(evCompensation = bracketOffsets[index]))
+        val rawFolder = if (rawSupported) File(context.filesDir, "raw").apply { mkdirs() } else null
+        val frames = mutableListOf<CaptureFrame>()
+        try {
+            capture.flashMode = when (config.flashMode) {
+                FlashSetting.OFF -> ImageCapture.FLASH_MODE_OFF
+                FlashSetting.AUTO -> ImageCapture.FLASH_MODE_AUTO
+                FlashSetting.ON -> ImageCapture.FLASH_MODE_ON
+                FlashSetting.TORCH -> ImageCapture.FLASH_MODE_OFF
             }
-            val single = captureSingleBitmap(capture)
-            if (single != null) {
-                successFrames++
-                if (primaryBitmap == null || (config.bracketStops && index == 1)) {
-                    primaryBitmap = single
+            activeCamera?.cameraControl?.enableTorch(config.flashMode == FlashSetting.TORCH)?.await()
+            setFocus(config.focus)
+            setWhiteBalance(config.whiteBalance)
+
+            val count = CapturePlan.frameCount(config)
+            for (index in 0 until count) {
+                val frameConfig = config.exposure.copy(evCompensation = CapturePlan.evForFrame(config, index))
+                setExposureAndAwait(frameConfig)
+                val rawPath = arrayOfNulls<String>(1)
+                val single = captureSingleBitmap(capture, rawFolder, rawSupported, rawPath)
+                if (single != null) {
+                    frames += CaptureFrame(
+                        bitmap = single,
+                        evCompensation = CapturePlan.evForFrame(config, index),
+                        captureIndex = index,
+                        rawDngPath = rawPath[0],
+                    )
                 }
             }
-        }
-
-        // 拍照结束后恢复取景曝光：预览提亮 EV 与成片 EV 解耦，保证成片按用户设定曝光。
-        setExposure(config.previewExposure ?: config.exposure)
-        imageCaptureUseCase?.flashMode = ImageCapture.FLASH_MODE_OFF
-        if (config.flashMode != FlashSetting.TORCH) {
-            activeCamera?.cameraControl?.enableTorch(false)
-        }
-
-        return if (primaryBitmap != null) {
+            val primary = if (config.bracketStops) frames.firstOrNull { it.captureIndex == 1 } else frames.firstOrNull()
             PhotoResult(
-                bitmap = primaryBitmap,
-                width = primaryBitmap.width,
-                height = primaryBitmap.height,
-                capturedCount = successFrames,
+                bitmap = primary?.bitmap,
+                width = primary?.width ?: 0,
+                height = primary?.height ?: 0,
+                capturedCount = frames.size,
+                errorMessage = if (primary == null) "快门捕获失败" else if (frames.size < count) "仅成功 ${frames.size}/$count 张" else null,
+                frames = frames,
             )
-        } else {
-            PhotoResult(null, 0, 0, 0, "快门捕获失败")
+        } catch (e: Exception) {
+            SafeLogger.error("CameraX2Engine", "capture failed", e)
+            frames.forEach { frame ->
+                if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
+                frame.rawDngPath?.let { runCatching { File(it).delete() } }
+            }
+            PhotoResult(null, 0, 0, 0, e.message ?: "拍摄失败")
+        } finally {
+            setExposure(config.previewExposure ?: config.exposure)
+            runCatching { capture.flashMode = ImageCapture.FLASH_MODE_OFF }
+            if (config.flashMode != FlashSetting.TORCH) {
+                runCatching { activeCamera?.cameraControl?.enableTorch(false) }
+            }
         }
     }
 
-    private suspend fun captureSingleBitmap(capture: ImageCapture): Bitmap? {
+    private suspend fun setExposureAndAwait(exposure: ExposureConfig) {
+        currentExposure = exposure
+        val cam = activeCamera ?: return
+        val state = cam.cameraInfo.exposureState
+        if (state.isExposureCompensationSupported && !exposure.manualMode) {
+            val index = exposureCompensationIndex(
+                exposure.evCompensation, state.exposureCompensationStep.toFloat(),
+                state.exposureCompensationRange.lower, state.exposureCompensationRange.upper,
+            )
+            cam.cameraControl.setExposureCompensationIndex(index).await()
+            lastEvApplied = index to state.exposureCompensationStep.toFloat()
+        }
+        applyCamera2CaptureOptions()
+        // 至少等待一个预览帧周期，避免异步 AE 在下一帧尚未生效就拍摄。
+        kotlinx.coroutines.delay(70)
+    }
+
+    private suspend fun captureSingleBitmap(
+        capture: ImageCapture,
+        rawFolder: File? = null,
+        rawEnabled: Boolean = false,
+        rawPathOut: Array<String?> = arrayOfNulls(1),
+    ): Bitmap? = withContext(captureDispatcher) {
         val deferred = CompletableDeferred<Bitmap?>()
-        capture.takePicture(
-            ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageCapturedCallback() {
+        val dngFile = if (rawEnabled && rawFolder != null) File(rawFolder, "OPHOTO_${System.nanoTime()}.dng") else null
+        val jpegFile = if (rawEnabled && rawFolder != null) File(rawFolder, "OPHOTO_${System.nanoTime()}.jpg") else null
+        if (dngFile != null && jpegFile != null) {
+            val rawOptions = ImageCapture.OutputFileOptions.Builder(dngFile).build()
+            val jpegOptions = ImageCapture.OutputFileOptions.Builder(jpegFile).build()
+            // CameraX 对 RAW+JPEG 使用两个 OutputFileOptions，并分别回调 RAW_SENSOR 与 JPEG。
+            // 两次回调顺序不固定，必须等待两份文件都完成后再解码，避免读取半写入文件。
+            var rawDone = false
+            var jpegDone = false
+            var failed = false
+            fun finishIfReady() {
+                if (failed || !rawDone || !jpegDone) return
+                val bitmap = jpegFile.inputStream().use { input ->
+                    val bytes = input.readBytes()
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+                if (dngFile.length() <= 0L || bitmap == null) {
+                    dngFile.delete()
+                    jpegFile.delete()
+                    deferred.complete(null)
+                } else {
+                    rawPathOut[0] = dngFile.absolutePath
+                    jpegFile.delete()
+                    deferred.complete(bitmap)
+                }
+            }
+            capture.takePicture(rawOptions, jpegOptions, captureDispatcher.executor, object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    when (outputFileResults.imageFormat) {
+                        ImageFormat.RAW_SENSOR -> rawDone = true
+                        ImageFormat.JPEG -> jpegDone = true
+                        else -> failed = true
+                    }
+                    finishIfReady()
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    failed = true
+                    jpegFile.delete()
+                    dngFile.delete()
+                    SafeLogger.warn("CameraX2Engine", "RAW capture error: ${exception.imageCaptureError}")
+                    deferred.complete(null)
+                }
+            })
+        } else {
+            capture.takePicture(captureDispatcher.executor, object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
-                    val bmp = runCatching { decodeImageProxy(image) }.getOrNull()
-                    image.close()
-                    deferred.complete(bmp)
+                    try {
+                        deferred.complete(decodeImageProxy(image))
+                    } catch (e: Exception) {
+                        SafeLogger.error("CameraX2Engine", "JPEG decode failed", e)
+                        deferred.complete(null)
+                    } finally {
+                        image.close()
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
                     SafeLogger.warn("CameraX2Engine", "ImageCapture error: ${exception.imageCaptureError}")
                     deferred.complete(null)
                 }
-            },
-        )
-        return deferred.await()
+            })
+        }
+        deferred.await()
     }
 
     private fun decodeImageProxy(image: ImageProxy): Bitmap? {
+        check(image.format == android.graphics.ImageFormat.JPEG) { "Expected JPEG, got ${image.format}" }
         val buffer: ByteBuffer = image.planes[0].buffer
         val bytes = ByteArray(buffer.remaining())
         buffer.get(bytes)
-        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val longestSide = maxOf(bounds.outWidth, bounds.outHeight)
+        check(longestSide <= MAX_CAPTURE_EDGE) { "Photo exceeds safe decode size: ${bounds.outWidth}x${bounds.outHeight}" }
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inSampleSize = if (longestSide > 3000) 2 else 1
+        }
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
         val rotation = image.imageInfo.rotationDegrees
         val isFront = getCameraCapabilities().availableLenses
             .firstOrNull { it.cameraId == activeCameraId }?.isFrontFacing == true
 
-        if (rotation == 0 && !isFront) return raw
+        if (rotation == 0 && !(isFront && mirrorFrontCamera)) return raw
         val matrix = Matrix().apply {
             if (rotation != 0) postRotate(rotation.toFloat())
-            if (isFront) postScale(-1f, 1f)
+            if (isFront && mirrorFrontCamera) postScale(-1f, 1f)
         }
         val transformed = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
         if (transformed !== raw) raw.recycle()
         return transformed
+    }
+
+    private fun requestedVideoQuality(): Quality = when {
+        videoResolutionTag.contains("4K", true) -> Quality.UHD
+        videoResolutionTag.contains("720", true) -> Quality.HD
+        else -> Quality.FHD
     }
 
     @SuppressLint("MissingPermission")
@@ -378,6 +504,7 @@ class CameraX2Engine(
         videoFinishDeferred = finishDeferred
         videoStartMillis = System.currentTimeMillis()
 
+        // 使用已经绑定到生命周期的 VideoCapture；重新 withOutput 只会创建未绑定的新用例。
         val pending = videoCapture.output.prepareRecording(context, mediaOptions).let {
             if (config.enableAudio) it.withAudioEnabled() else it
         }
@@ -385,23 +512,29 @@ class CameraX2Engine(
             if (event is VideoRecordEvent.Finalize) {
                 val dur = (System.currentTimeMillis() - videoStartMillis).coerceAtLeast(0L)
                 val uriStr = event.outputResults.outputUri.takeIf { it != android.net.Uri.EMPTY }?.toString()
-                finishDeferred.complete(
-                    VideoResult(
-                        savedUriString = uriStr,
-                        durationMillis = dur,
-                        errorMessage = if (event.hasError()) "录像结束异常 (${event.error})" else null,
-                    ),
+                val result = VideoResult(
+                    savedUriString = uriStr,
+                    durationMillis = dur,
+                    errorMessage = if (event.hasError()) "录像结束异常 (${event.error})" else null,
                 )
+                activeRecording = null
+                videoFinishDeferred = null
+                _recordingState.value = VideoRecordingState(result = result)
+                finishDeferred.complete(result)
             }
         }
+        _recordingState.value = VideoRecordingState(isRecording = true, startedAtMillis = videoStartMillis)
     }
 
     override suspend fun stopVideoRecord(): VideoResult {
         val rec = activeRecording ?: return VideoResult(null, 0L, null)
         val deferred = videoFinishDeferred
-        activeRecording = null
         rec.stop()
-        return deferred?.await() ?: VideoResult(null, 0L, null)
+        val result = deferred?.await() ?: VideoResult(null, 0L, null)
+        activeRecording = null
+        videoFinishDeferred = null
+        _recordingState.value = VideoRecordingState(result = result)
+        return result
     }
 
     override fun setExposure(exposure: ExposureConfig) {
@@ -605,6 +738,7 @@ class CameraX2Engine(
     }
 
     companion object {
+        private const val MAX_CAPTURE_EDGE = 6000
         /**
          * Planckian locus approximation mapping color temperature (2500K..10000K) to Camera2 RGGB gains.
          */
