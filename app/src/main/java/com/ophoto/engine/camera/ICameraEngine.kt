@@ -5,6 +5,36 @@ import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
 import com.ophoto.core.device.PhysicalLensSpec
 import com.ophoto.engine.filter.FilterConfig
+import kotlinx.coroutines.flow.StateFlow
+
+data class CaptureFrame(
+    val bitmap: Bitmap,
+    val width: Int = bitmap.width,
+    val height: Int = bitmap.height,
+    val evCompensation: Float = 0f,
+    val captureIndex: Int = 0,
+    val rawDngPath: String? = null,
+)
+
+data class VideoRecordingState(
+    val isRecording: Boolean = false,
+    val startedAtMillis: Long = 0L,
+    val result: VideoResult? = null,
+)
+
+object CapturePlan {
+    const val BRAKET_STEP_EV = 2f
+    val bracketOffsets = listOf(-BRAKET_STEP_EV, 0f, BRAKET_STEP_EV)
+
+    fun frameCount(config: CaptureConfig): Int = when {
+        config.bracketStops -> bracketOffsets.size
+        config.burstCount > 1 -> config.burstCount.coerceIn(2, 10)
+        else -> 1
+    }
+
+    fun evForFrame(config: CaptureConfig, index: Int): Float =
+        if (config.bracketStops) bracketOffsets[index.coerceIn(0, 2)] else config.exposure.evCompensation
+}
 
 enum class CameraCaptureMode(val label: String) {
     PHOTO("拍照"),
@@ -76,9 +106,7 @@ data class WhiteBalanceConfig(
     val awbLocked: Boolean = false,
 )
 
-/**
- * CaptureConfig per Doc §5.
- */
+/** CaptureConfig per Doc §5. */
 data class CaptureConfig(
     val mode: CameraCaptureMode = CameraCaptureMode.PHOTO,
     val flashMode: FlashSetting = FlashSetting.OFF,
@@ -93,10 +121,7 @@ data class CaptureConfig(
     val timerSeconds: Int = 0,
     val burstCount: Int = 1,
     val bracketStops: Boolean = false,
-    /**
-     * 拍完照片后要恢复的预览曝光（取景提亮 EV）。
-     * 拍照使用 [exposure]（用户 EV），预览使用该值，避免「取景被提亮 → 成片过曝」。
-     */
+    /** 拍照完成后恢复取景提亮 EV，避免取景亮度污染成片。 */
     val previewExposure: ExposureConfig? = null,
 )
 
@@ -124,6 +149,7 @@ data class PhotoResult(
     val height: Int,
     val capturedCount: Int = 1,
     val errorMessage: String? = null,
+    val frames: List<CaptureFrame> = bitmap?.let { listOf(CaptureFrame(it, width, height)) } ?: emptyList(),
 )
 
 data class VideoResult(
@@ -132,15 +158,10 @@ data class VideoResult(
     val errorMessage: String? = null,
 )
 
-/**
- * Standard Camera Engine contract per Doc §5.
- */
+/** Standard Camera Engine contract per Doc §5. */
 interface ICameraEngine {
-    suspend fun bindSession(
-        lifecycleOwner: LifecycleOwner,
-        surfaceProvider: Preview.SurfaceProvider,
-        cameraId: String,
-    )
+    val recordingState: StateFlow<VideoRecordingState>
+    suspend fun bindSession(lifecycleOwner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider, cameraId: String)
     suspend fun openCamera(cameraId: String)
     suspend fun closeCamera()
     suspend fun takePhoto(config: CaptureConfig): PhotoResult
@@ -152,16 +173,7 @@ interface ICameraEngine {
     fun setZoomRatio(zoom: Float)
     fun setFilter(filter: FilterConfig)
     fun getCameraCapabilities(): CameraCapabilities
-
-    /** 当前设备实际生效的 EV 补偿（受设备步长限幅），null 表示不支持。 */
     fun effectiveEv(): Float? = null
-
-    /** 把曝光恢复为「自动 AE + 0 EV」的安全基线，用于一键修复黑屏取景。 */
     fun resetExposureBaseline() = Unit
-
-    /**
-     * 取景亮度遥测：返回一帧真实传感器亮度统计。实现方可释放/恢复预览会话。
-     * 返回 null 表示设备不支持探针（此时 UI 不应把画面判为黑场）。
-     */
     suspend fun probeViewfinderBrightness(): MeteringSample? = null
 }
