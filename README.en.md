@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/Android-API%2026--35%20(ColorOS%20%2F%20OxygenOS)-10B981)](https://developer.android.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 Direct Signed APK Download**: [**Ophoto v1.8.1 Omni Muse Full Parity & One-Tap Templates (`Ophoto-v1.8.1-release.apk`)**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> **📥 Direct Signed APK Download**: [**Ophoto v1.9.0 Steady Frame & Trusted Craft (`Ophoto-v1.9.0-release.apk`)**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 **Ophoto** (`com.ophoto`) is a clean-room open-source professional photography application tailored for **OPPO, OnePlus, and realme smartphones** (ColorOS / OxygenOS / realme UI) while remaining 100% compatible with standard Android 8.0+ devices.
 
@@ -21,3 +21,9 @@
 ```bash
 ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
+
+The Release build currently has R8 minification and resource shrinking disabled; it still packages the Baseline Profile. CI covers unit tests, Debug/Release lint, Debug APK and instrumented-test compilation, committed Room schema consistency, and the non-minified Release build. Robolectric `android-all` artifacts are cached and unit tests run with `-Drobolectric.offline=true` after an exact cache hit.
+
+Stable releases require a successful CI run on the exact commit and the four official `OPHOTO_RELEASE_*` signing secrets. Publishing also requires `OPHOTO_RELEASE_TOKEN` with Contents Write and Workflows Write because GitHub's built-in token cannot create a release tag on commits that change workflows. There is no temporary-keystore fallback. Existing stable tags/releases are never edited or overwritten. The new signer must match the previous stable APK; the first stable release must explicitly set the repository variable `OPHOTO_RELEASE_BASELINE_CERT_SHA256` to the intended 64-hex-character certificate SHA-256 baseline. Until an official migration signer is deliberately configured, releases use the published v1.8.1 certificate baseline so the existing installation can still be upgraded.
+
+Filter sandbox limits match `FileSandboxValidator`: 10 MB per file/archive entry, 28 MB total uncompressed data, and at most 32 entries.
