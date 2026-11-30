@@ -265,10 +265,14 @@ jobs:
 
           # Verify V1/V2/V3 and compare with the pinned long-lived official certificate.
           APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs \
-            --v1-signature-enabled true --v2-signature-enabled true --v3-signature-enabled true "$RELEASE_OUT")
+          echo "Using APK signature verifier: $APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_OUT"
+          CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "$RELEASE_OUT")
           echo "$CERT_INFO"
-          printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v1 scheme (JAR signing): true$'
+          # apksigner verify reports the available schemes; the --vN-signature-enabled
+          # switches belong to `apksigner sign` and are rejected by `verify`.
+          # v2/v3 are mandatory for this Android 8.0+ app. v1 is informational because
+          # current Android build tools may omit it when minSdk is 24 or higher.
           printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v2 scheme (APK Signature Scheme v2): true$'
           printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v3 scheme (APK Signature Scheme v3): true$'
           "$APKSIGNER" verify --verbose "$DEBUG_OUT"
