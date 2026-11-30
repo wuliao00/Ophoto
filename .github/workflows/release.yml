@@ -154,13 +154,22 @@ jobs:
             echo "::error::Release $RELEASE_TAG already exists. Never replace a published stable release or its assets; clean up an abandoned draft explicitly."
             cat "$RUNNER_TEMP/existing-release.json"
             exit 1
-          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/existing-release-error.log"; then
+          elif ! grep -Eqi '^(release not found|HTTP 404)' "$RUNNER_TEMP/existing-release-error.log"; then
             echo "::error::Could not establish whether the release already exists; refusing to publish."
             cat "$RUNNER_TEMP/existing-release-error.log"
             exit 1
           fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > /dev/null 2>&1; then
+          set +e
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > "$RUNNER_TEMP/existing-tag.json" 2> "$RUNNER_TEMP/existing-tag-error.log"
+          TAG_RC=$?
+          set -e
+          if [ "$TAG_RC" -eq 0 ]; then
             echo "::error::Tag $RELEASE_TAG already exists. Use a new stable tag instead of moving or replacing it."
+            cat "$RUNNER_TEMP/existing-tag.json"
+            exit 1
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/existing-tag-error.log"; then
+            echo "::error::Could not establish whether the release tag already exists; refusing to publish."
+            cat "$RUNNER_TEMP/existing-tag-error.log"
             exit 1
           fi
 
@@ -359,11 +368,22 @@ jobs:
           PY
 
       - name: Publish new GitHub stable Release (existing assets are immutable)
+        env:
+          GH_TOKEN: ${{ secrets.OPHOTO_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
           # Recheck immediately before creating the release; retries cannot clobber stable assets.
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          set +e
+          gh release view "$RELEASE_TAG" > "$RUNNER_TEMP/recheck-release.json" 2> "$RUNNER_TEMP/recheck-release-error.log"
+          RECHECK_RC=$?
+          set -e
+          if [ "$RECHECK_RC" -eq 0 ]; then
             echo "::error::$RELEASE_TAG already exists; refusing to edit, replace or clobber a stable release."
+            cat "$RUNNER_TEMP/recheck-release.json"
+            exit 1
+          elif ! grep -Eqi '^(release not found|HTTP 404)' "$RUNNER_TEMP/recheck-release-error.log"; then
+            echo "::error::Could not recheck release existence; refusing to publish."
+            cat "$RUNNER_TEMP/recheck-release-error.log"
             exit 1
           fi
           REL_SIZE=$(du -h "dist/Ophoto-${RELEASE_TAG}-release.apk" | cut -f1)
