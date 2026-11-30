@@ -263,10 +263,9 @@ jobs:
           # Verify the ART Baseline Profile in the non-minified release APK.
           unzip -l "$RELEASE_OUT" | grep -q "assets/dexopt/baseline.prof"
 
-          # Verify V1/V2/V3 and compare with the pinned long-lived official certificate.
+          # Verify V2/V3 and compare with the pinned long-lived official certificate.
           APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           echo "Using APK signature verifier: $APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_OUT"
           CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "$RELEASE_OUT")
           echo "$CERT_INFO"
           # apksigner verify reports the available schemes; the --vN-signature-enabled
@@ -277,7 +276,10 @@ jobs:
           printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v3 scheme (APK Signature Scheme v3): true$'
           "$APKSIGNER" verify --verbose "$DEBUG_OUT"
 
-          CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+          # Android build-tools 37 labels the signer "V3.0 Signer"; older
+          # versions use "Signer #1". Accept both without accepting public-key
+          # digests, and pin the verified certificate to the official baseline.
+          CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -nE 's/^(Signer #1|V[0-9.]+ Signer): certificate SHA-256 digest: //p' | head -n 1)
           if ! printf '%s' "$CERT_SHA256" | grep -Eq '^[0-9a-fA-F]{64}$'; then
             echo "::error::Could not extract a verified official release certificate."
             exit 1
@@ -350,7 +352,7 @@ jobs:
           APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "dist/Ophoto-${RELEASE_TAG}-release.apk")
           printf '%s\n' "$CERT_INFO"
-          CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+          CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -nE 's/^(Signer #1|V[0-9.]+ Signer): certificate SHA-256 digest: //p' | head -n 1)
           BASELINE="${BASELINE_CERT_SHA256:-c78116e915bf3c8d42424821b7ceb5bb26d7a4b92ee50ad6ff797b0d25f45f2f}"
           test "${CERT_SHA256,,}" = "${BASELINE,,}"
           echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
