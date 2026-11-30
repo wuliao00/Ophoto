@@ -323,6 +323,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # GITHUB_ENV values written within a step are available only to later steps.
+    # Seed the immutable tag and static note before the same-step shell starts.
+    env:
+      RELEASE_TAG: ${{ needs.release-apk.outputs.release-tag }}
+      SIGNING_NOTE: v1.9.0 启用维护者授权的新长期正式签名；旧版需备份、卸载后安装。后续版本沿用本证书。
     steps:
       - name: Checkout release source and notes
         uses: actions/checkout@v4
@@ -336,22 +341,23 @@ jobs:
       - name: Verify downloaded assets and prepare immutable release metadata
         env:
           BASELINE_CERT_SHA256: ${{ vars.OPHOTO_RELEASE_BASELINE_CERT_SHA256 }}
-          SIGNING_NOTE: v1.9.0 启用维护者授权的新长期正式签名；旧版需备份、卸载后安装。后续版本沿用本证书。
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json
           with open("RELEASE_MANIFEST.json", encoding="utf-8") as f:
               manifest = json.load(f)
-          print(f"RELEASE_TAG={manifest['tag']}")
+          if manifest["tag"] != __import__("os").environ["RELEASE_TAG"]:
+              raise SystemExit("Manifest tag does not match the verified build tag.")
           print(f"RELEASE_VERSION={manifest['version']}")
           print(f"RELEASE_CODENAME={manifest.get('codename', 'Release')}")
           PY
-          test "$RELEASE_TAG" = "${{ needs.release-apk.outputs.release-tag }}"
           (cd dist && sha256sum -c SHA256SUMS.txt)
           APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "dist/Ophoto-${RELEASE_TAG}-release.apk")
           printf '%s\n' "$CERT_INFO"
+          printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v2 scheme (APK Signature Scheme v2): true$'
+          printf '%s\n' "$CERT_INFO" | grep -q '^Verified using v3 scheme (APK Signature Scheme v3): true$'
           CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -nE 's/^(Signer #1|V[0-9.]+ Signer): certificate SHA-256 digest: //p' | head -n 1)
           BASELINE="${BASELINE_CERT_SHA256:-c78116e915bf3c8d42424821b7ceb5bb26d7a4b92ee50ad6ff797b0d25f45f2f}"
           test "${CERT_SHA256,,}" = "${BASELINE,,}"
