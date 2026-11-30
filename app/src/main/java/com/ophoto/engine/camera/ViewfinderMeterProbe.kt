@@ -180,8 +180,11 @@ object ViewfinderMeterProbe {
             }
 
             val image = imageSlot.getAndSet(null) ?: return null
-            runCatching { image.close() }
-            val meanLuma = runCatching { averageY(image) }.getOrNull() ?: return null
+            val meanLuma = image.use { frame ->
+                runCatching { averageY(frame) }
+                    .onFailure { SafeLogger.warn(TAG, "probe frame read failed: ${it.javaClass.simpleName}") }
+                    .getOrNull()
+            } ?: return null
             // Y 平面为 BT.601 limited range（16–235），换算为 0–255 观感亮度。
             val srgb = ((meanLuma - 16f) / 219f * 255f).coerceIn(0f, 255f).roundToInt()
 
