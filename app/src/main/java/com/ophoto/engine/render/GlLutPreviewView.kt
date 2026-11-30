@@ -51,8 +51,12 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
     private var lutDirty = false
 
     private var onSurfaceReadyCallback: ((Preview.SurfaceProvider) -> Unit)? = null
-
+    @Volatile
+    private var initializationError: Throwable? = null
     init {
+        val supportsEs3 = (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+            .deviceConfigurationInfo.reqGlEsVersion >= 0x30000
+        if (!supportsEs3) throw UnsupportedOperationException("此设备不支持 OpenGL ES 3.0")
         setEGLContextClientVersion(3)
         setRenderer(this)
         renderMode = RENDERMODE_WHEN_DIRTY
@@ -60,6 +64,9 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
 
     fun setSurfaceProviderListener(listener: (Preview.SurfaceProvider) -> Unit) {
         onSurfaceReadyCallback = listener
+        val error = initializationError ?: return
+        onSurfaceReadyCallback = null
+        throw IllegalStateException("实时滤镜初始化失败，已回退到普通预览", error)
     }
 
     fun updateRenderState(
@@ -83,6 +90,13 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        // GL context may be recreated after backgrounding: release the previous generation first.
+        shader.release()
+        if (oesTextureId != 0) GLES30.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
+        activeSurface?.release()
+        surfaceTexture?.release()
+        activeSurface = null
+        surfaceTexture = null
         val textures = IntArray(1)
         GLES30.glGenTextures(1, textures, 0)
         oesTextureId = textures[0]
@@ -92,11 +106,18 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 
-        shader.initialize()
+        try {
+            shader.initialize()
+            initializationError = null
+        } catch (error: Throwable) {
+            initializationError = error
+            return
+        }
 
         val st = SurfaceTexture(oesTextureId)
         st.setOnFrameAvailableListener { requestRender() }
         surfaceTexture = st
+        lutDirty = true
 
         val mainExecutor = ContextCompat.getMainExecutor(context)
         val provider = Preview.SurfaceProvider { request ->
@@ -154,6 +175,10 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
 
     override fun onDetachedFromWindow() {
         queueEvent {
+            activeSurface?.release()
+            activeSurface = null
+            surfaceTexture?.release()
+            surfaceTexture = null
             shader.release()
             if (oesTextureId != 0) {
                 GLES30.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
@@ -162,8 +187,6 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         }
         activeSurface?.release()
         activeSurface = null
-        surfaceTexture?.release()
-        surfaceTexture = null
         super.onDetachedFromWindow()
     }
 }
