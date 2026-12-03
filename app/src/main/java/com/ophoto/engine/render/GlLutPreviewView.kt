@@ -10,6 +10,9 @@ import androidx.camera.core.Preview
 import androidx.core.content.ContextCompat
 import com.ophoto.engine.filter.CubeLut3D
 import com.ophoto.engine.filter.FilterParams
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.max
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -49,6 +52,29 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
 
     @Volatile
     private var lutDirty = false
+
+    /** 场景识别按需回读：仅当有等待者时才在下一帧读回一小块像素。 */
+    @Volatile
+    private var pendingReadback: ((IntArray, Int, Int) -> Unit)? = null
+
+    private val readbackLock = Any()
+
+    /**
+     * 请求一帧缩小的 ARGB 像素，用于场景识别。
+     * 回调在 GL 线程执行，应当只做轻量拷贝。
+     */
+    fun requestFramePixels(maxEdge: Int, onReady: (IntArray, Int, Int) -> Unit) {
+        synchronized(readbackLock) { pendingReadback = onReady }
+        pendingMaxEdge = maxEdge.coerceIn(8, 160)
+        requestRender()
+    }
+
+    fun cancelFramePixels() {
+        synchronized(readbackLock) { pendingReadback = null }
+    }
+
+    @Volatile
+    private var pendingMaxEdge: Int = 96
 
     private var onSurfaceReadyCallback: ((Preview.SurfaceProvider) -> Unit)? = null
     @Volatile
@@ -171,6 +197,47 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
             enableZebra = enableZebra,
             frameTimeSec = elapsedSec,
         )
+
+        // 场景识别按需回读：仅当有等待者时才读像素
+        val readback: ((IntArray, Int, Int) -> Unit)? = synchronized(readbackLock) {
+            val pending = pendingReadback
+            pendingReadback = null
+            pending
+        }
+        if (readback != null) {
+            readbackPixels(readback)
+        }
+    }
+
+    /** 按目标尺寸逐行回读：GL 原点在左下，行序在此翻转成位图朝向。 */
+    private fun readbackPixels(onReady: (IntArray, Int, Int) -> Unit) {
+        val srcW = viewportW
+        val srcH = viewportH
+        if (srcW <= 0 || srcH <= 0) return
+        val scale = minOf(1f, pendingMaxEdge.toFloat() / max(srcW, srcH))
+        val w = (srcW * scale).toInt().coerceAtLeast(8)
+        val h = (srcH * scale).toInt().coerceAtLeast(8)
+        val rowBytes = srcW * 4
+        val row = ByteBuffer.allocateDirect(rowBytes).order(ByteOrder.nativeOrder())
+        val out = IntArray(w * h)
+        val ok = runCatching {
+            for (y in 0 until h) {
+                // 输出的第 y 行对应 GL 自下而上的第 y 行
+                val glY = (y * srcH / h).coerceIn(0, srcH - 1)
+                row.position(0)
+                GLES30.glReadPixels(0, glY, srcW, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, row)
+                row.position(0)
+                for (x in 0 until w) {
+                    val sx = (x * srcW / w).coerceIn(0, srcW - 1)
+                    val i = sx * 4
+                    val r = row.get(i).toInt() and 0xFF
+                    val g = row.get(i + 1).toInt() and 0xFF
+                    val b = row.get(i + 2).toInt() and 0xFF
+                    out[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+        }.isSuccess
+        if (ok) onReady(out, w, h)
     }
 
     override fun onDetachedFromWindow() {

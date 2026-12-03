@@ -83,6 +83,29 @@ class PreviewSampler {
         }.getOrNull()
     }
 
+    /**
+     * 供场景识别使用的缩小像素：返回 (像素数组, 宽, 高)。
+     * 复用同一份缓冲，不产生额外 Bitmap 分配。
+     */
+    fun pixelsForScene(bitmap: Bitmap?, maxEdge: Int = 96): Triple<IntArray, Int, Int>? {
+        if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0 || bitmap.isRecycled) return null
+        val scale = minOf(1f, maxEdge.toFloat() / max(bitmap.width, bitmap.height))
+        val w = (bitmap.width * scale).toInt().coerceAtLeast(8)
+        val h = (bitmap.height * scale).toInt().coerceAtLeast(8)
+        val needed = w * h
+        val buffer = IntArray(needed)
+        val scaled = if (w != bitmap.width || h != bitmap.height) {
+            runCatching { Bitmap.createScaledBitmap(bitmap, w, h, false) }.getOrNull() ?: return null
+        } else {
+            bitmap
+        }
+        return runCatching {
+            scaled.getPixels(buffer, 0, w, 0, 0, w, h)
+            if (scaled !== bitmap) scaled.recycle()
+            Triple(buffer, w, h)
+        }.getOrNull()
+    }
+
     /** 由采样帧生成 64 段 RGB/亮度直方图，喂给取景 HUD。 */
     fun histogram(bitmap: Bitmap?): HistogramData? {
         if (bitmap == null || bitmap.isRecycled) return null
