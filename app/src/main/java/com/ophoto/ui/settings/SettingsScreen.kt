@@ -118,6 +118,9 @@ fun SettingsScreen(
                 SettingSwitchRow("长按画面隐藏全部叠层（纯构图）", settings.longPressCleanView) { v ->
                     scope.launch { container.preferences.update { it.copy(longPressCleanView = v) } }
                 }
+                SettingSwitchRow("模式切换提示音（静音 / 振动模式下自动静音）", settings.uiSoundEnabled) { v ->
+                    scope.launch { container.preferences.update { it.copy(uiSoundEnabled = v) } }
+                }
             }
         }
         // ── 借鉴 OmniCam-Muse：画质自然化 ──────────────────────────

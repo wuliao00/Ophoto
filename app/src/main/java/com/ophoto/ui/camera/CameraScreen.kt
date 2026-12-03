@@ -137,7 +137,10 @@ import com.ophoto.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -153,6 +156,13 @@ import com.ophoto.ui.theme.BrassGoldSoft
 import com.ophoto.ui.theme.OphotoBrassButton
 import com.ophoto.ui.theme.OphotoOutlinedButton
 import com.ophoto.ui.theme.TextOnAccent
+import com.ophoto.data.local.SmartCaptureMode
+import com.ophoto.engine.scene.SceneClassifier
+import com.ophoto.engine.scene.SceneSignal
+import com.ophoto.engine.scene.SceneSignalExtractor
+import com.ophoto.engine.scene.SceneStabilizer
+import com.ophoto.engine.scene.SmartScene
+import com.ophoto.core.sound.UiSoundPlayer
 
 private enum class ProDialTab(val label: String) {
     EV("EV"),
@@ -254,6 +264,23 @@ fun CameraScreen(
 
     var selectedPresetId by remember { mutableStateOf<String?>(session.selectedPresetId) }
     var filterStrength by remember { mutableFloatStateOf(session.filterStrength) }
+
+    // ── 懒人 / 专业 双模式 ──────────────────────────────────────────────
+    val smartMode = settings.smartCaptureMode
+    fun selectSmartMode(next: SmartCaptureMode) {
+        if (next == smartMode) return
+        container.uiSoundPlayer.play(
+            if (next == SmartCaptureMode.LAZY) UiSoundPlayer.Cue.MODE_LAZY else UiSoundPlayer.Cue.MODE_PRO,
+        )
+        scope.launch { container.preferences.update { it.copy(smartCaptureMode = next) } }
+    }
+    LaunchedEffect(settings.uiSoundEnabled) {
+        container.uiSoundPlayer.enabled = settings.uiSoundEnabled
+    }
+    // 用户在专业模式下手选的滤镜 / 曝光，切到懒人时暂存，切回时原样恢复
+    var proSavedPresetId by remember { mutableStateOf<String?>(null) }
+    var proSavedStrength by remember { mutableFloatStateOf(0.85f) }
+    var lastAppliedMode by remember { mutableStateOf<SmartCaptureMode?>(null) }
     LaunchedEffect(settings.defaultFilterStrength) {
         if (selectedPresetId == null && session.selectedPresetId == null) filterStrength = settings.defaultFilterStrength
     }
@@ -441,6 +468,86 @@ fun CameraScreen(
         }
         val target = if (manualBoostTouched) manualBoost else (autoLift + manualBoost).coerceIn(0f, 0.40f)
         displayLift = displayLift * 0.4f + target.coerceIn(0f, 0.45f) * 0.6f
+    }
+
+    // ── 自动导演：约 1.5 秒看一眼画面，场景稳定后才动作 ────────────────────
+    val sceneStabilizer = remember { SceneStabilizer(stableFrames = 3) }
+    var lastAutoScene by remember { mutableStateOf<SmartScene?>(null) }
+    // 导演让路：用户亲手拧过参数或手选过滤镜后，自动调参不再覆盖，直到切换模式
+    var proAutoExposureYielded by remember { mutableStateOf(false) }
+    var lazyAutoFilterYielded by remember { mutableStateOf(false) }
+
+    /** 取一帧缩小像素用于场景识别：GPU 预览走 GL 回读，普通预览读 PreviewView。 */
+    val glView = glPreview
+    suspend fun grabSceneFrame(): Triple<IntArray, Int, Int>? {
+        val gl = glView
+        if (gl == null) {
+            return previewView.bitmap?.let { sampler.pixelsForScene(it, 96) }
+        }
+        return withTimeoutOrNull(2500L) {
+            suspendCancellableCoroutine { cont ->
+                gl.requestFramePixels(96) { px, w, h ->
+                    if (cont.isActive) cont.resume(Triple(px, w, h))
+                }
+                cont.invokeOnCancellation { gl.cancelFramePixels() }
+            }
+        }
+    }
+
+    LaunchedEffect(smartMode, hasCameraPerm, previewStreaming, isRecordingVideo, sheet) {
+        if (!hasCameraPerm || !previewStreaming || isRecordingVideo) return@LaunchedEffect
+        while (true) {
+            delay(1500)
+            val decision = withContext(Dispatchers.Default) {
+                val frame = grabSceneFrame() ?: return@withContext null
+                val signal = SceneSignalExtractor.fromPixels(frame.first, frame.second, frame.third)
+                val scene = sceneStabilizer.submit(SceneClassifier.classify(signal))
+                SceneClassifier.decide(signal, scene, 2f)
+            } ?: continue
+            val scene = decision.scene
+            if (scene == lastAutoScene) continue
+            lastAutoScene = scene
+            when (smartMode) {
+                SmartCaptureMode.LAZY -> {
+                    if (lazyAutoFilterYielded) continue
+                    selectedPresetId = decision.presetId
+                    filterStrength = decision.strength
+                    activeFieldBanner = decision.headline
+                }
+                SmartCaptureMode.PRO -> {
+                    if (proAutoExposureYielded || !decision.isConfident) continue
+                    // 只接管 EV 与测光，保留用户当前的 AE 锁定与手动模式
+                    userExposure = userExposure.copy(
+                        evCompensation = decision.exposure.evCompensation,
+                        meteringMode = decision.exposure.meteringMode,
+                    )
+                    wbConfig = decision.whiteBalance.copy(awbLocked = wbConfig.awbLocked)
+                    container.cameraEngine.setWhiteBalance(wbConfig)
+                    activeFieldBanner = decision.headline
+                }
+            }
+        }
+    }
+
+    // 模式切换：进入懒人时暂存用户在专业模式下的滤镜选择，回到专业时原样恢复
+    LaunchedEffect(smartMode) {
+        val previous = lastAppliedMode
+        lastAppliedMode = smartMode
+        if (previous == null) return@LaunchedEffect
+        sceneStabilizer.reset()
+        lastAutoScene = null
+        proAutoExposureYielded = false
+        lazyAutoFilterYielded = false
+        when (smartMode) {
+            SmartCaptureMode.LAZY -> {
+                proSavedPresetId = selectedPresetId
+                proSavedStrength = filterStrength
+            }
+            SmartCaptureMode.PRO -> {
+                selectedPresetId = proSavedPresetId
+                filterStrength = proSavedStrength
+            }
+        }
     }
 
     LaunchedEffect(container) {
@@ -843,11 +950,20 @@ fun CameraScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                // 第一行：EV 读数 ｜ 懒人/专业（绝对居中） ｜ 闪光
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // 中：懒人 / 专业 —— 首页唯一需要做的选择，放在视线最先落点的位置。
+                    // 绝对居中而不参与两侧排布，窄屏上也不会被挤压变形。
+                    SmartModeSwitch(
+                        mode = smartMode,
+                        onSelect = { selectSmartMode(it); wake() },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     // 左：曝光读数（唯一强调色用在可操作处）
                     HudCapsule(
                         onClick = {
@@ -869,58 +985,19 @@ fun CameraScreen(
                         )
                     }
 
-                    // 中：模式切换（唯一的横向主控；窄屏自动省略「专业」，可在「更多」里开启）
-                    val compactModes = listOf(
-                        CameraCaptureMode.PHOTO,
-                        CameraCaptureMode.PORTRAIT,
-                        CameraCaptureMode.NIGHT,
-                        CameraCaptureMode.VIDEO,
-                    )
-                    val modesToShow = if (captureMode in compactModes) {
-                        compactModes
-                    } else {
-                        compactModes + captureMode
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(OphotoShape.Chip)
-                            .background(Color(0x66000000))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        modesToShow.forEach { mode ->
-                            val active = captureMode == mode
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) TextOnAccent else TextSecondary,
-                                modifier = Modifier
-                                    .clip(OphotoShape.Chip)
-                                    .background(if (active) BrassGold else Color.Transparent)
-                                    .clickable {
-                                        captureMode = mode
-                                        // 选「专业」时直接展开参数面板，少一次点击
-                                        if (mode == CameraCaptureMode.PRO) sheet = CameraSheet.PRO
-                                        wake()
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                        // 右：闪光
+                        HudCapsule(onClick = {
+                            val all = FlashSetting.entries
+                            flashSetting = all[(all.indexOf(flashSetting) + 1) % all.size]
+                            wake()
+                        }, highlighted = flashSetting != FlashSetting.OFF) {
+                            Icon(
+                                Icons.Rounded.WbSunny,
+                                contentDescription = "闪光",
+                                tint = if (flashSetting != FlashSetting.OFF) TextOnAccent else TextPrimary,
+                                modifier = Modifier.size(15.dp),
                             )
                         }
-                    }
-
-                    // 右：闪光 + 更多
-                    HudCapsule(onClick = {
-                        val all = FlashSetting.entries
-                        flashSetting = all[(all.indexOf(flashSetting) + 1) % all.size]
-                        wake()
-                    }, highlighted = flashSetting != FlashSetting.OFF) {
-                        Icon(
-                            Icons.Rounded.WbSunny,
-                            contentDescription = "闪光",
-                            tint = if (flashSetting != FlashSetting.OFF) TextOnAccent else TextPrimary,
-                            modifier = Modifier.size(15.dp),
-                        )
                     }
                 }
 
@@ -954,6 +1031,40 @@ fun CameraScreen(
                                 .clickable { activeFieldBanner = null }
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         )
+                    }
+                    // 拍照 / 人像 / 夜景 / 视频：从第一行下移到这里，让位给模式开关
+                    val compactModes = listOf(
+                        CameraCaptureMode.PHOTO,
+                        CameraCaptureMode.PORTRAIT,
+                        CameraCaptureMode.NIGHT,
+                        CameraCaptureMode.VIDEO,
+                    )
+                    val modesToShow = if (captureMode in compactModes) compactModes else compactModes + captureMode
+                    Row(
+                        modifier = Modifier
+                            .clip(OphotoShape.Chip)
+                            .background(Color(0x66000000))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        modesToShow.forEach { mode ->
+                            val active = captureMode == mode
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) TextOnAccent else TextSecondary,
+                                modifier = Modifier
+                                    .clip(OphotoShape.Chip)
+                                    .background(if (active) BrassGold else Color.Transparent)
+                                    .clickable {
+                                        captureMode = mode
+                                        if (mode == CameraCaptureMode.PRO) sheet = CameraSheet.PRO
+                                        wake()
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1215,7 +1326,10 @@ fun CameraScreen(
                         presets = presets,
                         selectedPresetId = selectedPresetId,
                         strength = filterStrength,
-                        onSelect = { selectedPresetId = it },
+                        onSelect = {
+                            selectedPresetId = it
+                            lazyAutoFilterYielded = true
+                        },
                         onStrength = { filterStrength = it },
                     )
                     CameraSheet.BRIGHTNESS -> BrightnessSheetContent(
@@ -1248,6 +1362,7 @@ fun CameraScreen(
                         onExposure = {
                             userExposure = it
                             container.cameraEngine.setExposure(it)
+                            proAutoExposureYielded = true
                         },
                         onFocus = {
                             focusConfig = it
@@ -1256,6 +1371,7 @@ fun CameraScreen(
                         onWb = {
                             wbConfig = it
                             container.cameraEngine.setWhiteBalance(it)
+                            proAutoExposureYielded = true
                         },
                     )
                     CameraSheet.PRO -> ProSheetContent(
@@ -1265,6 +1381,7 @@ fun CameraScreen(
                         onExposure = {
                             userExposure = it
                             container.cameraEngine.setExposure(it)
+                            proAutoExposureYielded = true
                         },
                         onFocus = {
                             focusConfig = it
@@ -1273,6 +1390,7 @@ fun CameraScreen(
                         onWb = {
                             wbConfig = it
                             container.cameraEngine.setWhiteBalance(it)
+                            proAutoExposureYielded = true
                         },
                     )
                     null -> Unit

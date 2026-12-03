@@ -72,6 +72,9 @@ class OphotoContainer(appContext: Context) {
     val viewfinderHost: ViewfinderHost = ViewfinderHost()
     val cameraSession = CameraSessionState()
 
+    /** 模式切换提示音；随设置页开关与系统静音状态自动静默。 */
+    val uiSoundPlayer = com.ophoto.core.sound.UiSoundPlayer(appContext)
+
     private val _hardwareKeyEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val hardwareKeyEvents: SharedFlow<Int> = _hardwareKeyEvents
 

@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -55,6 +54,17 @@ enum class ViewfinderBrightnessMode(
     BRIGHT("明亮取景 +1.3EV", 1.3f, 1.15f, "暗光环境构图更清晰"),
     STUDIO("棚拍高调 +2.0EV", 2.0f, 1.3f, "棚拍/白底商品高调观感"),
     PROCESSED("手机式观感", 0f, 1.0f, "接近系统相机观感，自动抬亮暗部"),
+}
+
+/**
+ * 首页双模式。
+ *
+ * - [LAZY]  懒人模式：识别场景后自动套滤镜，按下快门即出片，不需要懂参数；
+ * - [PRO]   专业模式：场景只用来「给建议」，自动调曝光/白平衡，滤镜由用户自己定。
+ */
+enum class SmartCaptureMode(val label: String, val hint: String) {
+    LAZY("懒人", "自动滤镜 · 一键出片"),
+    PRO("专业", "自动调参 · 手动定色"),
 }
 
 data class UserSettings(
@@ -112,6 +122,12 @@ data class UserSettings(
 
     // 相册交互
     val quickFilterBarGesture: Boolean = true,     // 大师卡片上滑/长按唤起快捷滤镜条
+
+    // ── 首页双模式 ──────────────────────────────────────
+    /** 首页模式：默认懒人，打开就能拍出好看的片子。 */
+    val smartCaptureMode: SmartCaptureMode = SmartCaptureMode.LAZY,
+    /** 模式切换提示音（独立于快门声）。 */
+    val uiSoundEnabled: Boolean = true,
 )
 
 class AppPreferences(private val context: Context) {
@@ -157,60 +173,70 @@ class AppPreferences(private val context: Context) {
         val VIDEO_KEEP_FILTER_4K60 = booleanPreferencesKey("video_keep_filter_4k60")
         val VIDEO_ISZ = booleanPreferencesKey("video_in_sensor_zoom_isz")
         val QUICK_FILTER_BAR_GESTURE = booleanPreferencesKey("quick_filter_bar_gesture")
+
+        val SMART_CAPTURE_MODE = stringPreferencesKey("smart_capture_mode")
+        val UI_SOUND_ENABLED = booleanPreferencesKey("ui_sound_enabled")
     }
 
-    val settingsFlow: Flow<UserSettings> = context.ophotoDataStore.data.map { pref ->
-        UserSettings(
-            shutterSound = pref[Keys.SHUTTER_SOUND] ?: true,
-            compositionGuide = pref[Keys.COMPOSITION_GUIDE]
-                ?.let { runCatching { CompositionGuideType.valueOf(it) }.getOrNull() }
-                ?: CompositionGuideType.RULE_OF_THIRDS,
-            showLeveler = pref[Keys.SHOW_LEVELER] ?: true,
-            touchToCapture = pref[Keys.TOUCH_CAPTURE] ?: false,
-            showHistogram = pref[Keys.SHOW_HISTOGRAM] ?: true,
-            showZebraStripes = pref[Keys.SHOW_ZEBRA] ?: false,
-            showParameterHud = pref[Keys.SHOW_HUD] ?: true,
-            saveGpsLocation = pref[Keys.SAVE_GPS] ?: false,
-            mirrorFrontCamera = pref[Keys.MIRROR_FRONT] ?: true,
-            volumeKeyAction = pref[Keys.VOLUME_ACTION]
-                ?.let { runCatching { VolumeKeyAction.valueOf(it) }.getOrNull() }
-                ?: VolumeKeyAction.SHUTTER,
-            videoStabilization = pref[Keys.VIDEO_STAB] ?: true,
-            fileNameTemplate = pref[Keys.FILE_TEMPLATE] ?: "OPHOTO_{yyyyMMdd}_{HHmmss}",
-            enableRawWhenSupported = pref[Keys.ENABLE_RAW] ?: false,
-            videoResolutionTag = pref[Keys.VIDEO_RES] ?: "1080P 60fps",
-            videoLutMode = pref[Keys.VIDEO_LUT_MODE]
-                ?.let { runCatching { VideoLutMode.valueOf(it) }.getOrNull() }
-                ?: VideoLutMode.LOW_POWER_PREVIEW,
-            defaultFilterStrength = pref[Keys.DEFAULT_STRENGTH] ?: 0.85f,
-            realtimeFilterPreview = pref[Keys.REALTIME_PREVIEW] ?: true,
-            floatingHudStyle = pref[Keys.FLOATING_STYLE]
-                ?.let { runCatching { FloatingHudStyle.valueOf(it) }.getOrNull() }
-                ?: FloatingHudStyle.STANDARD_CARD,
-            floatingHudOpacity = pref[Keys.FLOATING_OPACITY] ?: 0.86f,
-            selectedCityId = pref[Keys.SELECTED_CITY] ?: "hk",
-            viewfinderBrightness = pref[Keys.VIEWFINDER_BRIGHTNESS]
-                ?.let { runCatching { ViewfinderBrightnessMode.valueOf(it) }.getOrNull() }
-                ?: ViewfinderBrightnessMode.BALANCED,
-            autoBrightnessRescue = pref[Keys.AUTO_BRIGHTNESS_RESCUE] ?: true,
-            keepAeOnTap = pref[Keys.KEEP_AE_ON_TAP] ?: false,
-            autoHideChrome = pref[Keys.AUTO_HIDE_CHROME] ?: true,
-            longPressCleanView = pref[Keys.LONG_PRESS_CLEAN_VIEW] ?: true,
-            disableAiOversharp = pref[Keys.DISABLE_AI_OVERSHARP] ?: false,
-            disableLceEnhance = pref[Keys.DISABLE_LCE_ENHANCE] ?: false,
-            naturalSoftRendering = pref[Keys.NATURAL_SOFT_RENDERING] ?: false,
-            unlock25mpDirect = pref[Keys.UNLOCK_25MP_DIRECT] ?: true,
-            unlock200mpWithoutFace = pref[Keys.UNLOCK_200MP_WITHOUT_FACE] ?: true,
-            shutterSoundInSilent = pref[Keys.SHUTTER_SOUND_IN_SILENT] ?: true,
-            shutterSoundVolume = pref[Keys.SHUTTER_SOUND_VOLUME] ?: 0.8f,
-            rememberModeSettings = pref[Keys.REMEMBER_MODE_SETTINGS] ?: true,
-            quickLaunchTarget = pref[Keys.QUICK_LAUNCH_TARGET] ?: "MASTER",
-            customDeviceExifModel = pref[Keys.CUSTOM_DEVICE_EXIF_MODEL] ?: "",
-            videoKeepFilter4k60 = pref[Keys.VIDEO_KEEP_FILTER_4K60] ?: true,
-            videoInSensorZoomIsz = pref[Keys.VIDEO_ISZ] ?: true,
-            quickFilterBarGesture = pref[Keys.QUICK_FILTER_BAR_GESTURE] ?: true,
+    /** 唯一的「DataStore → UserSettings」映射，读写共用，避免两处手写漂移。 */
+    private fun Preferences.toUserSettings(): UserSettings {
+        fun enum(raw: String?, default: CompositionGuideType) =
+            raw?.let { runCatching { CompositionGuideType.valueOf(it) }.getOrNull() } ?: default
+        fun volume(raw: String?) =
+            raw?.let { runCatching { VolumeKeyAction.valueOf(it) }.getOrNull() } ?: VolumeKeyAction.SHUTTER
+        fun lut(raw: String?) =
+            raw?.let { runCatching { VideoLutMode.valueOf(it) }.getOrNull() } ?: VideoLutMode.LOW_POWER_PREVIEW
+        fun hud(raw: String?) =
+            raw?.let { runCatching { FloatingHudStyle.valueOf(it) }.getOrNull() } ?: FloatingHudStyle.STANDARD_CARD
+        fun bright(raw: String?) =
+            raw?.let { runCatching { ViewfinderBrightnessMode.valueOf(it) }.getOrNull() } ?: ViewfinderBrightnessMode.BALANCED
+        fun smart(raw: String?) =
+            raw?.let { runCatching { SmartCaptureMode.valueOf(it) }.getOrNull() } ?: SmartCaptureMode.LAZY
+        return UserSettings(
+            shutterSound = this[Keys.SHUTTER_SOUND] ?: true,
+            compositionGuide = enum(this[Keys.COMPOSITION_GUIDE], CompositionGuideType.RULE_OF_THIRDS),
+            showLeveler = this[Keys.SHOW_LEVELER] ?: true,
+            touchToCapture = this[Keys.TOUCH_CAPTURE] ?: false,
+            showHistogram = this[Keys.SHOW_HISTOGRAM] ?: true,
+            showZebraStripes = this[Keys.SHOW_ZEBRA] ?: false,
+            showParameterHud = this[Keys.SHOW_HUD] ?: true,
+            saveGpsLocation = this[Keys.SAVE_GPS] ?: false,
+            mirrorFrontCamera = this[Keys.MIRROR_FRONT] ?: true,
+            volumeKeyAction = volume(this[Keys.VOLUME_ACTION]),
+            videoStabilization = this[Keys.VIDEO_STAB] ?: true,
+            fileNameTemplate = this[Keys.FILE_TEMPLATE] ?: "OPHOTO_{yyyyMMdd}_{HHmmss}",
+            enableRawWhenSupported = this[Keys.ENABLE_RAW] ?: false,
+            videoResolutionTag = this[Keys.VIDEO_RES] ?: "1080P 60fps",
+            videoLutMode = lut(this[Keys.VIDEO_LUT_MODE]),
+            defaultFilterStrength = this[Keys.DEFAULT_STRENGTH] ?: 0.85f,
+            realtimeFilterPreview = this[Keys.REALTIME_PREVIEW] ?: true,
+            floatingHudStyle = hud(this[Keys.FLOATING_STYLE]),
+            floatingHudOpacity = this[Keys.FLOATING_OPACITY] ?: 0.86f,
+            selectedCityId = this[Keys.SELECTED_CITY] ?: "hk",
+            viewfinderBrightness = bright(this[Keys.VIEWFINDER_BRIGHTNESS]),
+            autoBrightnessRescue = this[Keys.AUTO_BRIGHTNESS_RESCUE] ?: true,
+            keepAeOnTap = this[Keys.KEEP_AE_ON_TAP] ?: false,
+            autoHideChrome = this[Keys.AUTO_HIDE_CHROME] ?: true,
+            longPressCleanView = this[Keys.LONG_PRESS_CLEAN_VIEW] ?: true,
+            disableAiOversharp = this[Keys.DISABLE_AI_OVERSHARP] ?: false,
+            disableLceEnhance = this[Keys.DISABLE_LCE_ENHANCE] ?: false,
+            naturalSoftRendering = this[Keys.NATURAL_SOFT_RENDERING] ?: false,
+            unlock25mpDirect = this[Keys.UNLOCK_25MP_DIRECT] ?: true,
+            unlock200mpWithoutFace = this[Keys.UNLOCK_200MP_WITHOUT_FACE] ?: true,
+            shutterSoundInSilent = this[Keys.SHUTTER_SOUND_IN_SILENT] ?: true,
+            shutterSoundVolume = this[Keys.SHUTTER_SOUND_VOLUME] ?: 0.8f,
+            rememberModeSettings = this[Keys.REMEMBER_MODE_SETTINGS] ?: true,
+            quickLaunchTarget = this[Keys.QUICK_LAUNCH_TARGET] ?: "MASTER",
+            customDeviceExifModel = this[Keys.CUSTOM_DEVICE_EXIF_MODEL] ?: "",
+            videoKeepFilter4k60 = this[Keys.VIDEO_KEEP_FILTER_4K60] ?: true,
+            videoInSensorZoomIsz = this[Keys.VIDEO_ISZ] ?: true,
+            quickFilterBarGesture = this[Keys.QUICK_FILTER_BAR_GESTURE] ?: true,
+            smartCaptureMode = smart(this[Keys.SMART_CAPTURE_MODE]),
+            uiSoundEnabled = this[Keys.UI_SOUND_ENABLED] ?: true,
         )
     }
+
+    val settingsFlow: Flow<UserSettings> = context.ophotoDataStore.data.map { it.toUserSettings() }
 
     val overlayPresetIdFlow: Flow<String?> = context.ophotoDataStore.data.map {
         it[Keys.OVERLAY_ACTIVE_PRESET_ID]
@@ -218,55 +244,7 @@ class AppPreferences(private val context: Context) {
 
     suspend fun update(block: (UserSettings) -> UserSettings) {
         context.ophotoDataStore.edit { pref ->
-            val current = UserSettings(
-                shutterSound = pref[Keys.SHUTTER_SOUND] ?: true,
-                compositionGuide = pref[Keys.COMPOSITION_GUIDE]
-                    ?.let { runCatching { CompositionGuideType.valueOf(it) }.getOrNull() }
-                    ?: CompositionGuideType.RULE_OF_THIRDS,
-                showLeveler = pref[Keys.SHOW_LEVELER] ?: true,
-                touchToCapture = pref[Keys.TOUCH_CAPTURE] ?: false,
-                showHistogram = pref[Keys.SHOW_HISTOGRAM] ?: true,
-                showZebraStripes = pref[Keys.SHOW_ZEBRA] ?: false,
-                showParameterHud = pref[Keys.SHOW_HUD] ?: true,
-                saveGpsLocation = pref[Keys.SAVE_GPS] ?: false,
-                mirrorFrontCamera = pref[Keys.MIRROR_FRONT] ?: true,
-                volumeKeyAction = pref[Keys.VOLUME_ACTION]
-                    ?.let { runCatching { VolumeKeyAction.valueOf(it) }.getOrNull() }
-                    ?: VolumeKeyAction.SHUTTER,
-                videoStabilization = pref[Keys.VIDEO_STAB] ?: true,
-                fileNameTemplate = pref[Keys.FILE_TEMPLATE] ?: "OPHOTO_{yyyyMMdd}_{HHmmss}",
-                enableRawWhenSupported = pref[Keys.ENABLE_RAW] ?: false,
-                videoResolutionTag = pref[Keys.VIDEO_RES] ?: "1080P 60fps",
-                videoLutMode = pref[Keys.VIDEO_LUT_MODE]
-                    ?.let { runCatching { VideoLutMode.valueOf(it) }.getOrNull() }
-                    ?: VideoLutMode.LOW_POWER_PREVIEW,
-                defaultFilterStrength = pref[Keys.DEFAULT_STRENGTH] ?: 0.85f,
-                realtimeFilterPreview = pref[Keys.REALTIME_PREVIEW] ?: true,
-                floatingHudStyle = pref[Keys.FLOATING_STYLE]
-                    ?.let { runCatching { FloatingHudStyle.valueOf(it) }.getOrNull() }
-                    ?: FloatingHudStyle.STANDARD_CARD,
-                floatingHudOpacity = pref[Keys.FLOATING_OPACITY] ?: 0.86f,
-                selectedCityId = pref[Keys.SELECTED_CITY] ?: "hk",
-                viewfinderBrightness = pref[Keys.VIEWFINDER_BRIGHTNESS]
-                    ?.let { runCatching { ViewfinderBrightnessMode.valueOf(it) }.getOrNull() }
-                    ?: ViewfinderBrightnessMode.BALANCED,
-                autoBrightnessRescue = pref[Keys.AUTO_BRIGHTNESS_RESCUE] ?: true,
-                keepAeOnTap = pref[Keys.KEEP_AE_ON_TAP] ?: false,
-                autoHideChrome = pref[Keys.AUTO_HIDE_CHROME] ?: true,
-                longPressCleanView = pref[Keys.LONG_PRESS_CLEAN_VIEW] ?: true,
-                disableAiOversharp = pref[Keys.DISABLE_AI_OVERSHARP] ?: false,
-                disableLceEnhance = pref[Keys.DISABLE_LCE_ENHANCE] ?: false,
-                naturalSoftRendering = pref[Keys.NATURAL_SOFT_RENDERING] ?: false,
-                shutterSoundInSilent = pref[Keys.SHUTTER_SOUND_IN_SILENT] ?: true,
-                shutterSoundVolume = pref[Keys.SHUTTER_SOUND_VOLUME] ?: 0.8f,
-                rememberModeSettings = pref[Keys.REMEMBER_MODE_SETTINGS] ?: true,
-                quickLaunchTarget = pref[Keys.QUICK_LAUNCH_TARGET] ?: "MASTER",
-                customDeviceExifModel = pref[Keys.CUSTOM_DEVICE_EXIF_MODEL] ?: "",
-                videoKeepFilter4k60 = pref[Keys.VIDEO_KEEP_FILTER_4K60] ?: true,
-                videoInSensorZoomIsz = pref[Keys.VIDEO_ISZ] ?: true,
-                quickFilterBarGesture = pref[Keys.QUICK_FILTER_BAR_GESTURE] ?: true,
-            )
-            val next = block(current)
+            val next = block(pref.toUserSettings())
             pref[Keys.SHUTTER_SOUND] = next.shutterSound
             pref[Keys.COMPOSITION_GUIDE] = next.compositionGuide.name
             pref[Keys.SHOW_LEVELER] = next.showLeveler
@@ -305,6 +283,8 @@ class AppPreferences(private val context: Context) {
             pref[Keys.VIDEO_KEEP_FILTER_4K60] = next.videoKeepFilter4k60
             pref[Keys.VIDEO_ISZ] = next.videoInSensorZoomIsz
             pref[Keys.QUICK_FILTER_BAR_GESTURE] = next.quickFilterBarGesture
+            pref[Keys.SMART_CAPTURE_MODE] = next.smartCaptureMode.name
+            pref[Keys.UI_SOUND_ENABLED] = next.uiSoundEnabled
         }
     }
 
