@@ -133,6 +133,10 @@ fun SettingsScreen(
         item {
             SettingsGroupCard("画质自然化", icon = Icons.Rounded.Tune) {
                 SettingSwitchRow(
+                    "自然场景自动 HDR（逆光 / 大光比时启用，设备不支持时自动忽略）",
+                    settings.autoHdr,
+                ) { v -> scope.launch { container.preferences.update { it.copy(autoHdr = v) } } }
+                SettingSwitchRow(
                     "关闭 AI 细节过度锐化（文字/毛发保持原生光学质感）",
                     settings.disableAiOversharp,
                 ) { v -> scope.launch { container.preferences.update { it.copy(disableAiOversharp = v) } } }

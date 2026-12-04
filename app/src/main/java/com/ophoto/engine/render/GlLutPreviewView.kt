@@ -57,18 +57,47 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
     @Volatile
     private var pendingReadback: ((IntArray, Int, Int) -> Unit)? = null
 
+    /** 当前占用回读槽的请求句柄；没有等待者时无意义，以 [pendingReadback] 是否为 null 为准。 */
+    private var pendingToken: Any? = null
+
     private val readbackLock = Any()
 
     /**
-     * 请求一帧缩小的 ARGB 像素，用于场景识别。
+     * 请求一帧缩小的 ARGB 像素，用于场景识别或姿势检测。
      * 回调在 GL 线程执行，应当只做轻量拷贝。
+     *
+     * @param maxEdge 最长边上限。场景识别用 96 足够；姿势检测需要看清肩线，用 256 左右。
      */
     fun requestFramePixels(maxEdge: Int, onReady: (IntArray, Int, Int) -> Unit) {
-        synchronized(readbackLock) { pendingReadback = onReady }
-        pendingMaxEdge = maxEdge.coerceIn(8, 160)
-        requestRender()
+        requestFramePixelsTracked(maxEdge, onReady)
     }
 
+    /**
+     * 同 [requestFramePixels]，但返回本次请求的句柄，供 [cancelFramePixels] 精确取消。
+     *
+     * 回调槽只有一个：场景识别（约 1.5 秒一次）与姿势检测（约 400 毫秒一次）会交替占用。
+     * 后来的请求会顶掉先前的等待者，所以取消时必须带上自己的句柄——
+     * 否则一方超时取消，会把另一方刚挂上的回调一并清掉。
+     */
+    fun requestFramePixelsTracked(maxEdge: Int, onReady: (IntArray, Int, Int) -> Unit): Any {
+        val token = Any()
+        synchronized(readbackLock) {
+            pendingToken = token
+            pendingReadback = onReady
+        }
+        pendingMaxEdge = maxEdge.coerceIn(8, MAX_READBACK_EDGE)
+        requestRender()
+        return token
+    }
+
+    /** 取消指定的回读请求；句柄不匹配（已被顶掉或已完成）时什么都不做。 */
+    fun cancelFramePixels(token: Any?) {
+        synchronized(readbackLock) {
+            if (pendingToken === token) pendingReadback = null
+        }
+    }
+
+    /** 兜底：不分请求，清空整个回读槽。 */
     fun cancelFramePixels() {
         synchronized(readbackLock) { pendingReadback = null }
     }
@@ -202,6 +231,7 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         val readback: ((IntArray, Int, Int) -> Unit)? = synchronized(readbackLock) {
             val pending = pendingReadback
             pendingReadback = null
+            pendingToken = null
             pending
         }
         if (readback != null) {
@@ -209,7 +239,18 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         }
     }
 
-    /** 按目标尺寸逐行回读：GL 原点在左下，行序在此翻转成位图朝向。 */
+    /**
+     * 按目标尺寸逐行回读，输出与屏幕显示**朝向一致**的像素。
+     *
+     * 行序：着色器把相机画面按屏幕朝向画进 viewport（[texMatrix] 已含必要的翻转），
+     * 所以 viewport 的第 0 行就是屏幕最上面一行。但 `glReadPixels` 的原点在**左下角**，
+     * y=0 是屏幕最底下那一行——因此输出的第 y 行要读 GL 的第 (h−1−y) 行。
+     *
+     * 这一点对场景识别无所谓（只统计亮度与色彩），但对姿势检测是硬性的：
+     * 行序一旦颠倒，人就是头朝下的，模板永远对不上。
+     *
+     * 列序：GL 的 x 轴从左到右，与屏幕一致，不需要翻转。
+     */
     private fun readbackPixels(onReady: (IntArray, Int, Int) -> Unit) {
         val srcW = viewportW
         val srcH = viewportH
@@ -222,8 +263,7 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         val out = IntArray(w * h)
         val ok = runCatching {
             for (y in 0 until h) {
-                // 输出的第 y 行对应 GL 自下而上的第 y 行
-                val glY = (y * srcH / h).coerceIn(0, srcH - 1)
+                val glY = readbackSourceRow(y, h, srcH)
                 row.position(0)
                 GLES30.glReadPixels(0, glY, srcW, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, row)
                 row.position(0)
@@ -255,5 +295,24 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         activeSurface?.release()
         activeSurface = null
         super.onDetachedFromWindow()
+    }
+
+    companion object {
+        /**
+         * 回读最长边上限。逐行 `glReadPixels` 在 GL 线程上做，行数越多越耗时；
+         * 256 足够让 3.5% 肩宽（约 9 px）被看清，同时一帧只读 256 行。
+         */
+        const val MAX_READBACK_EDGE: Int = 256
+
+        /**
+         * 输出位图的第 [y] 行（自上而下，共 [h] 行）应该读 viewport 的哪一行。
+         *
+         * `glReadPixels` 原点在左下角，所以屏幕上的第 0 行对应 GL 的最底行，
+         * 屏幕上的最后一行对应 GL 的第 0 行。纯函数，便于单测锁住行序。
+         */
+        fun readbackSourceRow(y: Int, h: Int, srcH: Int): Int {
+            if (h <= 0 || srcH <= 0) return 0
+            return ((h - 1 - y) * srcH / h).coerceIn(0, srcH - 1)
+        }
     }
 }
