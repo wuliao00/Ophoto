@@ -477,20 +477,36 @@ fun CameraScreen(
     var proAutoExposureYielded by remember { mutableStateOf(false) }
     var lazyAutoFilterYielded by remember { mutableStateOf(false) }
 
-    /** 取一帧缩小像素用于场景识别：GPU 预览走 GL 回读，普通预览读 PreviewView。 */
+    /**
+     * 取一帧缩小像素用于场景识别：GPU 预览走 GL 回读，普通预览读 PreviewView。
+     *
+     * [androidx.camera.view.PreviewView.getBitmap] 内部第一步就是 checkMainThread()，
+     * 只能在主线程调用，否则抛 IllegalStateException。本函数运行在 Dispatchers.Default，
+     * 所以取 bitmap 这一步必须切回主线程，压成小像素后再把结果带回后台。
+     * 任何失败都只返回 null（本轮跳过），绝不让场景识别把整个应用带崩。
+     */
     val glView = glPreview
     suspend fun grabSceneFrame(): Triple<IntArray, Int, Int>? {
-        val gl = glView
-        if (gl == null) {
-            return previewView.bitmap?.let { sampler.pixelsForScene(it, 96) }
-        }
-        return withTimeoutOrNull(2500L) {
-            suspendCancellableCoroutine { cont ->
-                gl.requestFramePixels(96) { px, w, h ->
-                    if (cont.isActive) cont.resume(Triple(px, w, h))
-                }
-                cont.invokeOnCancellation { gl.cancelFramePixels() }
+        try {
+            val gl = glView
+            if (gl == null) {
+                return withContext(Dispatchers.Main) {
+                    runCatching { previewView.bitmap }.getOrNull()
+                }?.let { sampler.pixelsForScene(it, 96) }
             }
+            return withTimeoutOrNull(2500L) {
+                suspendCancellableCoroutine { cont ->
+                    gl.requestFramePixels(96) { px, w, h ->
+                        if (cont.isActive) cont.resume(Triple(px, w, h))
+                    }
+                    cont.invokeOnCancellation { gl.cancelFramePixels() }
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.ophoto.core.log.SafeLogger.warn("CameraScreen", "scene frame unavailable: ${e.javaClass.simpleName}")
+            return null
         }
     }
 
@@ -498,33 +514,43 @@ fun CameraScreen(
         if (!hasCameraPerm || !previewStreaming || isRecordingVideo) return@LaunchedEffect
         while (true) {
             delay(1500)
-            val decision = withContext(Dispatchers.Default) {
-                val frame = grabSceneFrame() ?: return@withContext null
-                val signal = SceneSignalExtractor.fromPixels(frame.first, frame.second, frame.third)
-                val scene = sceneStabilizer.submit(SceneClassifier.classify(signal))
-                SceneClassifier.decide(signal, scene, 2f)
-            } ?: continue
-            val scene = decision.scene
-            if (scene == lastAutoScene) continue
-            lastAutoScene = scene
-            when (smartMode) {
-                SmartCaptureMode.LAZY -> {
-                    if (lazyAutoFilterYielded) continue
-                    selectedPresetId = decision.presetId
-                    filterStrength = decision.strength
-                    activeFieldBanner = decision.headline
+            // 场景识别是锦上添花：任何一步出问题都只跳过本轮，绝不让首页闪退。
+            try {
+                val decision = withContext(Dispatchers.Default) {
+                    val frame = grabSceneFrame() ?: return@withContext null
+                    val signal = SceneSignalExtractor.fromPixels(frame.first, frame.second, frame.third)
+                    val scene = sceneStabilizer.submit(SceneClassifier.classify(signal))
+                    SceneClassifier.decide(signal, scene, 2f)
+                } ?: continue
+                val scene = decision.scene
+                if (scene == lastAutoScene) continue
+                lastAutoScene = scene
+                when (smartMode) {
+                    SmartCaptureMode.LAZY -> {
+                        if (lazyAutoFilterYielded) continue
+                        selectedPresetId = decision.presetId
+                        filterStrength = decision.strength
+                        activeFieldBanner = decision.headline
+                    }
+                    SmartCaptureMode.PRO -> {
+                        if (proAutoExposureYielded || !decision.isConfident) continue
+                        // 只接管 EV 与测光，保留用户当前的 AE 锁定与手动模式
+                        userExposure = userExposure.copy(
+                            evCompensation = decision.exposure.evCompensation,
+                            meteringMode = decision.exposure.meteringMode,
+                        )
+                        wbConfig = decision.whiteBalance.copy(awbLocked = wbConfig.awbLocked)
+                        container.cameraEngine.setWhiteBalance(wbConfig)
+                        activeFieldBanner = decision.headline
+                    }
                 }
-                SmartCaptureMode.PRO -> {
-                    if (proAutoExposureYielded || !decision.isConfident) continue
-                    // 只接管 EV 与测光，保留用户当前的 AE 锁定与手动模式
-                    userExposure = userExposure.copy(
-                        evCompensation = decision.exposure.evCompensation,
-                        meteringMode = decision.exposure.meteringMode,
-                    )
-                    wbConfig = decision.whiteBalance.copy(awbLocked = wbConfig.awbLocked)
-                    container.cameraEngine.setWhiteBalance(wbConfig)
-                    activeFieldBanner = decision.headline
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.ophoto.core.log.SafeLogger.warn(
+                    "CameraScreen",
+                    "auto director skipped a round: ${e.javaClass.simpleName}",
+                )
             }
         }
     }
