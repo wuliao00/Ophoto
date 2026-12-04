@@ -121,6 +121,12 @@ fun SettingsScreen(
                 SettingSwitchRow("模式切换提示音（静音 / 振动模式下自动静音）", settings.uiSoundEnabled) { v ->
                     scope.launch { container.preferences.update { it.copy(uiSoundEnabled = v) } }
                 }
+                SettingSwitchRow("懒人模式姿势蒙版（辅助模特摆动作与构图）", settings.poseGuideEnabled) { v ->
+                    scope.launch { container.preferences.update { it.copy(poseGuideEnabled = v) } }
+                }
+                SettingSwitchRow("识别到人像时自动浮出姿势蒙版", settings.poseGuideAutoShow) { v ->
+                    scope.launch { container.preferences.update { it.copy(poseGuideAutoShow = v) } }
+                }
             }
         }
         // ── 借鉴 OmniCam-Muse：画质自然化 ──────────────────────────

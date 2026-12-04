@@ -128,6 +128,10 @@ data class UserSettings(
     val smartCaptureMode: SmartCaptureMode = SmartCaptureMode.LAZY,
     /** 模式切换提示音（独立于快门声）。 */
     val uiSoundEnabled: Boolean = true,
+    /** 懒人模式：取景画面上叠姿势蒙版，辅助模特摆动作与摄影师构图。 */
+    val poseGuideEnabled: Boolean = true,
+    /** 识别到人像场景时自动浮出姿势蒙版；关闭后只从工具行手动打开。 */
+    val poseGuideAutoShow: Boolean = true,
 )
 
 class AppPreferences(private val context: Context) {
@@ -176,6 +180,8 @@ class AppPreferences(private val context: Context) {
 
         val SMART_CAPTURE_MODE = stringPreferencesKey("smart_capture_mode")
         val UI_SOUND_ENABLED = booleanPreferencesKey("ui_sound_enabled")
+        val POSE_GUIDE_ENABLED = booleanPreferencesKey("pose_guide_enabled")
+        val POSE_GUIDE_AUTO_SHOW = booleanPreferencesKey("pose_guide_auto_show")
     }
 
     /** 唯一的「DataStore → UserSettings」映射，读写共用，避免两处手写漂移。 */
@@ -233,6 +239,8 @@ class AppPreferences(private val context: Context) {
             quickFilterBarGesture = this[Keys.QUICK_FILTER_BAR_GESTURE] ?: true,
             smartCaptureMode = smart(this[Keys.SMART_CAPTURE_MODE]),
             uiSoundEnabled = this[Keys.UI_SOUND_ENABLED] ?: true,
+            poseGuideEnabled = this[Keys.POSE_GUIDE_ENABLED] ?: true,
+            poseGuideAutoShow = this[Keys.POSE_GUIDE_AUTO_SHOW] ?: true,
         )
     }
 
@@ -285,6 +293,8 @@ class AppPreferences(private val context: Context) {
             pref[Keys.QUICK_FILTER_BAR_GESTURE] = next.quickFilterBarGesture
             pref[Keys.SMART_CAPTURE_MODE] = next.smartCaptureMode.name
             pref[Keys.UI_SOUND_ENABLED] = next.uiSoundEnabled
+            pref[Keys.POSE_GUIDE_ENABLED] = next.poseGuideEnabled
+            pref[Keys.POSE_GUIDE_AUTO_SHOW] = next.poseGuideAutoShow
         }
     }
 

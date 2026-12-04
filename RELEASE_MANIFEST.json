@@ -1,7 +1,7 @@
 {
-  "version": "1.10.1",
-  "version_code": 20,
-  "tag": "v1.10.1",
+  "version": "1.11.0",
+  "version_code": 21,
+  "tag": "v1.11.0",
   "channel": "stable",
-  "codename": "Steady Director · 取景页闪退修复"
+  "codename": "Pose Guide · 姿势蒙版"
 }

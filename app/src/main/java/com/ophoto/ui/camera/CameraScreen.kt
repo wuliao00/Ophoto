@@ -162,7 +162,10 @@ import com.ophoto.engine.scene.SceneSignal
 import com.ophoto.engine.scene.SceneSignalExtractor
 import com.ophoto.engine.scene.SceneStabilizer
 import com.ophoto.engine.scene.SmartScene
+import com.ophoto.engine.pose.PoseGuide
+import com.ophoto.engine.pose.PoseId
 import com.ophoto.core.sound.UiSoundPlayer
+import androidx.compose.material.icons.rounded.AccessibilityNew
 
 private enum class ProDialTab(val label: String) {
     EV("EV"),
@@ -576,6 +579,36 @@ fun CameraScreen(
         }
     }
 
+    // ── 姿势蒙版：懒人模式下辅助模特摆动作、摄影师构图 ─────────────────────
+    val isFrontCamera = container.hardwareProfile.lenses
+        .firstOrNull { it.cameraId == activeCameraId }?.isFrontFacing == true
+    var poseVisible by remember { mutableStateOf(false) }
+    var poseId by remember { mutableStateOf(PoseId.STAND_FRONT) }
+    var poseMirrored by remember { mutableStateOf(false) }
+    val poseTemplate = remember(poseId, poseMirrored) { PoseGuide.template(poseId, poseMirrored) }
+    // 用户手动关过之后，同一次识别周期内不再自动弹回（Deference：尊重用户的选择）
+    var poseDismissedByUser by remember { mutableStateOf(false) }
+    // 自动浮现：只在懒人模式、场景稳定成人像、且用户没关过时触发一次
+    var poseAutoShownForScene by remember { mutableStateOf<SmartScene?>(null) }
+    LaunchedEffect(smartMode, lastAutoScene, settings.poseGuideEnabled, settings.poseGuideAutoShow) {
+        if (smartMode != SmartCaptureMode.LAZY || !settings.poseGuideEnabled) {
+            poseVisible = false
+            poseDismissedByUser = false
+            return@LaunchedEffect
+        }
+        val scene = lastAutoScene ?: return@LaunchedEffect
+        if (scene != SmartScene.PORTRAIT) return@LaunchedEffect
+        if (!settings.poseGuideAutoShow || poseDismissedByUser) return@LaunchedEffect
+        if (poseAutoShownForScene == scene) return@LaunchedEffect
+        poseAutoShownForScene = scene
+        poseId = PoseGuide.suggestForScene(scene).firstOrNull() ?: PoseId.STAND_FRONT
+        poseVisible = true
+    }
+    // 切到专业模式或录像时收起蒙版
+    LaunchedEffect(smartMode, isRecordingVideo) {
+        if (smartMode != SmartCaptureMode.LAZY || isRecordingVideo) poseVisible = false
+    }
+
     LaunchedEffect(container) {
         while (true) {
             container.consumeFieldSetupCommand()?.let { cmd ->
@@ -941,6 +974,11 @@ fun CameraScreen(
                 )
             }
 
+            // 姿势蒙版：细线剪影浮在画面之上；纯构图模式（长按）与录像时隐藏
+            if (showHud && previewStreaming && settings.poseGuideEnabled) {
+                PoseMaskOverlay(pose = poseTemplate, visible = poseVisible)
+            }
+
             if (flashAlpha > 0.01f) {
                 Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flashAlpha * 0.9f)))
             }
@@ -1181,6 +1219,39 @@ fun CameraScreen(
                 Spacer(Modifier.height(10.dp))
             }
 
+            // 姿势引导控制条：蒙版打开且工具栏展开时出现，随工具栏一起隐去（Deference）
+            androidx.compose.animation.AnimatedVisibility(
+                visible = poseVisible && chromeDensity == ChromeDensity.FULL,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(140)),
+            ) {
+                PoseGuideBar(
+                    pose = poseTemplate,
+                    mirrored = poseMirrored,
+                    onPrevious = {
+                        poseId = PoseGuide.previous(poseId)
+                        container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                        wake()
+                    },
+                    onNext = {
+                        poseId = PoseGuide.next(poseId)
+                        container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                        wake()
+                    },
+                    onMirror = {
+                        poseMirrored = !poseMirrored
+                        container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                        wake()
+                    },
+                    onClose = {
+                        poseVisible = false
+                        poseDismissedByUser = true
+                        wake()
+                    },
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
+            }
+
             // 主控行：暗房入口 · 快门 · 镜头/滤镜
             Row(
                 modifier = Modifier
@@ -1332,6 +1403,31 @@ fun CameraScreen(
                             wake()
                         },
                     )
+                    if (smartMode == SmartCaptureMode.LAZY && settings.poseGuideEnabled) {
+                        ToolPill(
+                            icon = Icons.Rounded.AccessibilityNew,
+                            label = "姿势",
+                            active = poseVisible,
+                            onClick = {
+                                if (poseVisible) {
+                                    poseVisible = false
+                                    poseDismissedByUser = true
+                                } else {
+                                    // 手动打开：按当前场景推荐，否则用默认站姿
+                                    val scene = lastAutoScene
+                                    if (scene != null && PoseGuide.isPoseFriendly(scene)) {
+                                        poseId = PoseGuide.suggestForScene(scene).first()
+                                    } else {
+                                        poseId = PoseId.STAND_FRONT
+                                    }
+                                    poseVisible = true
+                                    poseDismissedByUser = false
+                                    container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                                }
+                                wake()
+                            },
+                        )
+                    }
                     ToolPill(
                         icon = Icons.Rounded.MoreHoriz,
                         label = if (bracketMode) "包围" else if (burstCount > 1) "连拍" else "更多",
