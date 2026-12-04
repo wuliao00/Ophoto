@@ -1,7 +1,7 @@
 {
-  "version": "1.10.0",
-  "version_code": 19,
-  "tag": "v1.10.0",
+  "version": "1.10.1",
+  "version_code": 20,
+  "tag": "v1.10.1",
   "channel": "stable",
-  "codename": "Lazy & Pro · 懒人与专业双模式"
+  "codename": "Steady Director · 取景页闪退修复"
 }
