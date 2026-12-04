@@ -19,7 +19,7 @@ import com.ophoto.core.log.SafeLogger
  */
 class UiSoundPlayer(context: Context) {
 
-    enum class Cue { MODE_LAZY, MODE_PRO }
+    enum class Cue { MODE_LAZY, MODE_PRO, POSE_SWITCH }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
@@ -38,6 +38,7 @@ class UiSoundPlayer(context: Context) {
 
     private val lazyId: Int = soundPool.load(context, R.raw.mode_lazy, 1)
     private val proId: Int = soundPool.load(context, R.raw.mode_pro, 1)
+    private val poseId: Int = soundPool.load(context, R.raw.pose_switch, 1)
 
     fun play(cue: Cue) {
         if (!enabled) return
@@ -49,8 +50,11 @@ class UiSoundPlayer(context: Context) {
         val id = when (cue) {
             Cue.MODE_LAZY -> lazyId
             Cue.MODE_PRO -> proId
+            Cue.POSE_SWITCH -> poseId
         }
-        runCatching { soundPool.play(id, 0.9f, 0.9f, 1, 0, 1f) }
+        // 姿势切换是高频轻操作，音量比模式切换更收敛（Deference）
+        val volume = if (cue == Cue.POSE_SWITCH) 0.55f else 0.9f
+        runCatching { soundPool.play(id, volume, volume, 1, 0, 1f) }
             .onFailure { SafeLogger.warn(TAG, "play failed: ${it.javaClass.simpleName}") }
     }
 
