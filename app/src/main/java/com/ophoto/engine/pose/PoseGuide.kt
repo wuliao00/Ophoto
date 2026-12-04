@@ -43,6 +43,9 @@ data class PoseStroke(val points: List<PosePoint>)
  * @param framingHint 给摄影师的取景提示。
  * @param modelHint 给模特的动作提示。
  * @param bodyTiltDegrees 躯干倾斜角（度），正数表示向右倾。
+ * @param joints 模板的关节位置，供 [PoseFitter] 对齐到真人、[PoseCoach] 逐关节比较。
+ *   坐标与 [strokes] 同为设计画框坐标，左右按屏幕方向命名（LEFT_* 在画面左侧）。
+ *   没有标注的关节不会被要求。
  */
 data class PoseTemplate(
     val id: PoseId,
@@ -52,6 +55,7 @@ data class PoseTemplate(
     val framingHint: String,
     val modelHint: String,
     val bodyTiltDegrees: Float = 0f,
+    val joints: Map<Joint, PosePoint> = emptyMap(),
 )
 
 object PoseGuide {
@@ -84,6 +88,10 @@ object PoseGuide {
             },
             headCenter = PosePoint(1f - base.headCenter.x, base.headCenter.y),
             bodyTiltDegrees = -base.bodyTiltDegrees,
+            // 模板左右翻转后，关节在屏幕上的左右也随之互换
+            joints = base.joints.entries.associate { (j, pt) ->
+                PoseCoach.swap(j) to PosePoint(1f - pt.x, pt.y)
+            },
         )
     }
 
@@ -104,6 +112,21 @@ object PoseGuide {
     private val TEMPLATES: Map<PoseId, PoseTemplate> = mapOf(
         PoseId.STAND_FRONT to PoseTemplate(
             id = PoseId.STAND_FRONT,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.12f),
+                Joint.LEFT_SHOULDER to p(0.4f, 0.215f),
+                Joint.RIGHT_SHOULDER to p(0.6f, 0.215f),
+                Joint.LEFT_ELBOW to p(0.355f, 0.36f),
+                Joint.RIGHT_ELBOW to p(0.635f, 0.36f),
+                Joint.LEFT_WRIST to p(0.365f, 0.5f),
+                Joint.RIGHT_WRIST to p(0.63f, 0.5f),
+                Joint.LEFT_HIP to p(0.46f, 0.52f),
+                Joint.RIGHT_HIP to p(0.54f, 0.52f),
+                Joint.LEFT_KNEE to p(0.455f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.555f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.45f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.55f, 0.95f),
+            ),
             headCenter = p(0.5f, 0.11f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈
@@ -128,6 +151,21 @@ object PoseGuide {
         ),
         PoseId.STAND_SIDE to PoseTemplate(
             id = PoseId.STAND_SIDE,
+            joints = mapOf(
+                Joint.NOSE to p(0.52f, 0.12f),
+                Joint.LEFT_SHOULDER to p(0.42f, 0.225f),
+                Joint.RIGHT_SHOULDER to p(0.62f, 0.205f),
+                Joint.LEFT_ELBOW to p(0.4f, 0.34f),
+                Joint.RIGHT_ELBOW to p(0.6f, 0.36f),
+                Joint.LEFT_WRIST to p(0.44f, 0.47f),
+                Joint.RIGHT_WRIST to p(0.55f, 0.5f),
+                Joint.LEFT_HIP to p(0.46f, 0.53f),
+                Joint.RIGHT_HIP to p(0.55f, 0.52f),
+                Joint.LEFT_KNEE to p(0.5f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.55f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.52f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.545f, 0.95f),
+            ),
             headCenter = p(0.52f, 0.11f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈
@@ -155,6 +193,21 @@ object PoseGuide {
         ),
         PoseId.LEAN_WALL to PoseTemplate(
             id = PoseId.LEAN_WALL,
+            joints = mapOf(
+                Joint.NOSE to p(0.44f, 0.12f),
+                Joint.LEFT_SHOULDER to p(0.35f, 0.215f),
+                Joint.RIGHT_SHOULDER to p(0.53f, 0.22f),
+                Joint.LEFT_ELBOW to p(0.31f, 0.36f),
+                Joint.RIGHT_ELBOW to p(0.63f, 0.14f),
+                Joint.LEFT_WRIST to p(0.4f, 0.5f),
+                Joint.RIGHT_WRIST to p(0.7f, 0.12f),
+                Joint.LEFT_HIP to p(0.47f, 0.53f),
+                Joint.RIGHT_HIP to p(0.53f, 0.52f),
+                Joint.LEFT_KNEE to p(0.44f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.56f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.42f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.6f, 0.95f),
+            ),
             headCenter = p(0.44f, 0.11f), headRadius = 0.05f,
             strokes = listOf(
                 // 墙面
@@ -182,6 +235,21 @@ object PoseGuide {
         ),
         PoseId.SIT_CHAIR to PoseTemplate(
             id = PoseId.SIT_CHAIR,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.18f),
+                Joint.LEFT_SHOULDER to p(0.41f, 0.275f),
+                Joint.RIGHT_SHOULDER to p(0.59f, 0.275f),
+                Joint.LEFT_ELBOW to p(0.38f, 0.43f),
+                Joint.RIGHT_ELBOW to p(0.62f, 0.43f),
+                Joint.LEFT_WRIST to p(0.43f, 0.57f),
+                Joint.RIGHT_WRIST to p(0.57f, 0.57f),
+                Joint.LEFT_HIP to p(0.45f, 0.57f),
+                Joint.RIGHT_HIP to p(0.55f, 0.57f),
+                Joint.LEFT_KNEE to p(0.44f, 0.63f),
+                Joint.RIGHT_KNEE to p(0.56f, 0.63f),
+                Joint.LEFT_ANKLE to p(0.44f, 0.93f),
+                Joint.RIGHT_ANKLE to p(0.56f, 0.93f),
+            ),
             headCenter = p(0.5f, 0.17f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈
@@ -210,6 +278,21 @@ object PoseGuide {
         ),
         PoseId.WALK to PoseTemplate(
             id = PoseId.WALK,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.12f),
+                Joint.LEFT_SHOULDER to p(0.41f, 0.215f),
+                Joint.RIGHT_SHOULDER to p(0.59f, 0.21f),
+                Joint.LEFT_ELBOW to p(0.36f, 0.34f),
+                Joint.RIGHT_ELBOW to p(0.64f, 0.33f),
+                Joint.LEFT_WRIST to p(0.39f, 0.46f),
+                Joint.RIGHT_WRIST to p(0.61f, 0.45f),
+                Joint.LEFT_HIP to p(0.47f, 0.53f),
+                Joint.RIGHT_HIP to p(0.53f, 0.52f),
+                Joint.LEFT_KNEE to p(0.42f, 0.72f),
+                Joint.RIGHT_KNEE to p(0.57f, 0.72f),
+                Joint.LEFT_ANKLE to p(0.38f, 0.9f),
+                Joint.RIGHT_ANKLE to p(0.63f, 0.88f),
+            ),
             headCenter = p(0.5f, 0.11f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈
@@ -237,6 +320,21 @@ object PoseGuide {
         ),
         PoseId.HALF_KNEEL to PoseTemplate(
             id = PoseId.HALF_KNEEL,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.31f),
+                Joint.LEFT_SHOULDER to p(0.41f, 0.41f),
+                Joint.RIGHT_SHOULDER to p(0.59f, 0.41f),
+                Joint.LEFT_ELBOW to p(0.37f, 0.56f),
+                Joint.RIGHT_ELBOW to p(0.62f, 0.56f),
+                Joint.LEFT_WRIST to p(0.4f, 0.77f),
+                Joint.RIGHT_WRIST to p(0.58f, 0.68f),
+                Joint.LEFT_HIP to p(0.44f, 0.68f),
+                Joint.RIGHT_HIP to p(0.56f, 0.68f),
+                Joint.LEFT_KNEE to p(0.4f, 0.78f),
+                Joint.RIGHT_KNEE to p(0.58f, 0.82f),
+                Joint.LEFT_ANKLE to p(0.4f, 0.93f),
+                Joint.RIGHT_ANKLE to p(0.6f, 0.93f),
+            ),
             headCenter = p(0.5f, 0.30f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈
@@ -266,6 +364,17 @@ object PoseGuide {
         ),
         PoseId.HANDS_FACE to PoseTemplate(
             id = PoseId.HANDS_FACE,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.15f),
+                Joint.LEFT_SHOULDER to p(0.38f, 0.3f),
+                Joint.RIGHT_SHOULDER to p(0.62f, 0.3f),
+                Joint.LEFT_ELBOW to p(0.34f, 0.44f),
+                Joint.RIGHT_ELBOW to p(0.615f, 0.33f),
+                Joint.LEFT_WRIST to p(0.45f, 0.52f),
+                Joint.RIGHT_WRIST to p(0.545f, 0.17f),
+                Joint.LEFT_HIP to p(0.44f, 0.6f),
+                Joint.RIGHT_HIP to p(0.56f, 0.6f),
+            ),
             headCenter = p(0.5f, 0.14f), headRadius = 0.055f,
             strokes = listOf(
                 // 颈
@@ -291,6 +400,21 @@ object PoseGuide {
         ),
         PoseId.HANDS_POCKET to PoseTemplate(
             id = PoseId.HANDS_POCKET,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.12f),
+                Joint.LEFT_SHOULDER to p(0.4f, 0.215f),
+                Joint.RIGHT_SHOULDER to p(0.6f, 0.215f),
+                Joint.LEFT_ELBOW to p(0.35f, 0.35f),
+                Joint.RIGHT_ELBOW to p(0.65f, 0.35f),
+                Joint.LEFT_WRIST to p(0.44f, 0.5f),
+                Joint.RIGHT_WRIST to p(0.56f, 0.5f),
+                Joint.LEFT_HIP to p(0.46f, 0.52f),
+                Joint.RIGHT_HIP to p(0.54f, 0.52f),
+                Joint.LEFT_KNEE to p(0.45f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.565f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.45f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.58f, 0.95f),
+            ),
             headCenter = p(0.5f, 0.11f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈
@@ -315,6 +439,21 @@ object PoseGuide {
         ),
         PoseId.LOOK_BACK to PoseTemplate(
             id = PoseId.LOOK_BACK,
+            joints = mapOf(
+                Joint.NOSE to p(0.47f, 0.125f),
+                Joint.LEFT_SHOULDER to p(0.38f, 0.215f),
+                Joint.RIGHT_SHOULDER to p(0.62f, 0.22f),
+                Joint.LEFT_ELBOW to p(0.34f, 0.36f),
+                Joint.RIGHT_ELBOW to p(0.66f, 0.26f),
+                Joint.LEFT_WRIST to p(0.35f, 0.5f),
+                Joint.RIGHT_WRIST to p(0.58f, 0.16f),
+                Joint.LEFT_HIP to p(0.46f, 0.52f),
+                Joint.RIGHT_HIP to p(0.54f, 0.52f),
+                Joint.LEFT_KNEE to p(0.45f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.55f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.44f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.56f, 0.95f),
+            ),
             headCenter = p(0.47f, 0.115f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈（头转向一侧）
@@ -341,6 +480,21 @@ object PoseGuide {
         ),
         PoseId.COUPLE to PoseTemplate(
             id = PoseId.COUPLE,
+            joints = mapOf(
+                Joint.NOSE to p(0.4f, 0.13f),
+                Joint.LEFT_SHOULDER to p(0.33f, 0.215f),
+                Joint.RIGHT_SHOULDER to p(0.47f, 0.22f),
+                Joint.LEFT_ELBOW to p(0.31f, 0.37f),
+                Joint.RIGHT_ELBOW to p(0.55f, 0.33f),
+                Joint.LEFT_WRIST to p(0.31f, 0.5f),
+                Joint.RIGHT_WRIST to p(0.58f, 0.5f),
+                Joint.LEFT_HIP to p(0.395f, 0.52f),
+                Joint.RIGHT_HIP to p(0.405f, 0.52f),
+                Joint.LEFT_KNEE to p(0.385f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.415f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.375f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.425f, 0.95f),
+            ),
             headCenter = p(0.40f, 0.12f), headRadius = 0.045f,
             strokes = listOf(
                 // A（高个）
@@ -371,6 +525,21 @@ object PoseGuide {
         ),
         PoseId.SILHOUETTE to PoseTemplate(
             id = PoseId.SILHOUETTE,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.11f),
+                Joint.LEFT_SHOULDER to p(0.41f, 0.21f),
+                Joint.RIGHT_SHOULDER to p(0.59f, 0.21f),
+                Joint.LEFT_ELBOW to p(0.33f, 0.33f),
+                Joint.RIGHT_ELBOW to p(0.67f, 0.33f),
+                Joint.LEFT_WRIST to p(0.28f, 0.45f),
+                Joint.RIGHT_WRIST to p(0.72f, 0.45f),
+                Joint.LEFT_HIP to p(0.45f, 0.52f),
+                Joint.RIGHT_HIP to p(0.55f, 0.52f),
+                Joint.LEFT_KNEE to p(0.41f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.59f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.38f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.62f, 0.95f),
+            ),
             headCenter = p(0.5f, 0.10f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈
@@ -395,6 +564,21 @@ object PoseGuide {
         ),
         PoseId.BACK_VIEW to PoseTemplate(
             id = PoseId.BACK_VIEW,
+            joints = mapOf(
+                Joint.NOSE to p(0.5f, 0.12f),
+                Joint.LEFT_SHOULDER to p(0.4f, 0.215f),
+                Joint.RIGHT_SHOULDER to p(0.6f, 0.215f),
+                Joint.LEFT_ELBOW to p(0.36f, 0.36f),
+                Joint.RIGHT_ELBOW to p(0.68f, 0.14f),
+                Joint.LEFT_WRIST to p(0.36f, 0.5f),
+                Joint.RIGHT_WRIST to p(0.7f, 0.06f),
+                Joint.LEFT_HIP to p(0.46f, 0.52f),
+                Joint.RIGHT_HIP to p(0.54f, 0.52f),
+                Joint.LEFT_KNEE to p(0.455f, 0.74f),
+                Joint.RIGHT_KNEE to p(0.555f, 0.74f),
+                Joint.LEFT_ANKLE to p(0.45f, 0.95f),
+                Joint.RIGHT_ANKLE to p(0.55f, 0.95f),
+            ),
             headCenter = p(0.5f, 0.11f), headRadius = 0.05f,
             strokes = listOf(
                 // 颈

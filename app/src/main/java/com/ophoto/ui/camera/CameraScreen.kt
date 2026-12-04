@@ -1,5 +1,6 @@
 package com.ophoto.ui.camera
 
+import android.graphics.Bitmap
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -136,6 +138,7 @@ import com.ophoto.ui.theme.TextPrimary
 import com.ophoto.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -157,13 +160,17 @@ import com.ophoto.ui.theme.OphotoBrassButton
 import com.ophoto.ui.theme.OphotoOutlinedButton
 import com.ophoto.ui.theme.TextOnAccent
 import com.ophoto.data.local.SmartCaptureMode
+import com.ophoto.engine.scene.FocalAdvisor
+import com.ophoto.engine.scene.HdrAdvisor
 import com.ophoto.engine.scene.SceneClassifier
 import com.ophoto.engine.scene.SceneSignal
 import com.ophoto.engine.scene.SceneSignalExtractor
 import com.ophoto.engine.scene.SceneStabilizer
 import com.ophoto.engine.scene.SmartScene
 import com.ophoto.engine.pose.PoseGuide
+import com.ophoto.engine.pose.PoseCoachController
 import com.ophoto.engine.pose.PoseId
+import com.ophoto.engine.pose.PoseLandmarkDetector
 import com.ophoto.core.sound.UiSoundPlayer
 import androidx.compose.material.icons.rounded.AccessibilityNew
 
@@ -394,6 +401,12 @@ fun CameraScreen(
     var previewError by remember { mutableStateOf<String?>(null) }
     var retryCount by remember { mutableIntStateOf(0) }
     var previewResolution by remember { mutableStateOf("") }
+    // ── 自动 HDR ────────────────────────────────────────────────────
+    // 用户选「优先 HDR」：识别到逆光 / 大光比就切厂商 HDR 扩展，此时不再叠滤镜与曝光建议
+    // （厂商 HDR 自己管成像，再叠一层会破坏它的影调）；退出高光比场景后恢复。
+    // 声明在绑定会话的 LaunchedEffect 之前：hdrWanted 是它的 key，局部变量必须先声明后使用。
+    val hdrAdvisor = remember { HdrAdvisor() }
+    var hdrWanted by remember { mutableStateOf(false) }
 
     val sampler = remember { PreviewSampler() }
     var frameLuma by remember { mutableStateOf<FrameLuma?>(null) }
@@ -417,12 +430,18 @@ fun CameraScreen(
         onDispose { previewView.previewStreamState.removeObserver(observer) }
     }
 
-    LaunchedEffect(hasCameraPerm, activeCameraId, retryCount, gpuSurfaceProvider, glPreview, settings.enableRawWhenSupported, settings.videoResolutionTag, settings.videoStabilization) {
+    LaunchedEffect(hasCameraPerm, activeCameraId, retryCount, gpuSurfaceProvider, glPreview, settings.enableRawWhenSupported, settings.videoResolutionTag, settings.videoStabilization, hdrWanted) {
         if (!hasCameraPerm || (glPreview != null && gpuSurfaceProvider == null)) return@LaunchedEffect
         previewStreaming = false
         previewError = null
         try {
-            container.cameraEngine.bindSession(lifecycleOwner, gpuSurfaceProvider ?: previewView.surfaceProvider, activeCameraId)
+            // hdrWanted 变化会重新走这里：HDR 开关需要重新绑定会话，画面会短暂黑一下
+            container.cameraEngine.bindSession(
+                lifecycleOwner,
+                gpuSurfaceProvider ?: previewView.surfaceProvider,
+                activeCameraId,
+                hdrRequested = hdrWanted && !isRecordingVideo,
+            )
             container.cameraEngine.setExposure(previewExposure)
             container.cameraEngine.setZoomRatio(zoomRatio)
             container.cameraEngine.setWhiteBalance(wbConfig)
@@ -479,6 +498,13 @@ fun CameraScreen(
     // 导演让路：用户亲手拧过参数或手选过滤镜后，自动调参不再覆盖，直到切换模式
     var proAutoExposureYielded by remember { mutableStateOf(false) }
     var lazyAutoFilterYielded by remember { mutableStateOf(false) }
+    // 用户手动调过变焦之后，自动切焦段让路（Deference：尊重用户的选择）
+    var focalAutoYielded by remember { mutableStateOf(false) }
+    // 上一次已应用的焦段，避免同一建议反复下发
+    var lastAutoFocalMm by remember { mutableStateOf<Int?>(null) }
+    // 姿势检测看到的真人（供焦段建议判断远近）；由贴合式引导的轮询写入。
+    // 声明在自动导演循环之前：局部变量必须先定义后使用。
+    var trackedBody by remember { mutableStateOf<com.ophoto.engine.pose.BodyPose?>(null) }
 
     /**
      * 取一帧缩小像素用于场景识别：GPU 预览走 GL 回读，普通预览读 PreviewView。
@@ -489,20 +515,21 @@ fun CameraScreen(
      * 任何失败都只返回 null（本轮跳过），绝不让场景识别把整个应用带崩。
      */
     val glView = glPreview
-    suspend fun grabSceneFrame(): Triple<IntArray, Int, Int>? {
+    suspend fun grabSceneFrame(maxEdge: Int = 96): Triple<IntArray, Int, Int>? {
         try {
             val gl = glView
             if (gl == null) {
                 return withContext(Dispatchers.Main) {
                     runCatching { previewView.bitmap }.getOrNull()
-                }?.let { sampler.pixelsForScene(it, 96) }
+                }?.let { sampler.pixelsForScene(it, maxEdge) }
             }
             return withTimeoutOrNull(2500L) {
                 suspendCancellableCoroutine { cont ->
-                    gl.requestFramePixels(96) { px, w, h ->
+                    // 只取消自己这一次请求，不清掉姿势检测刚挂上的回调
+                    val ticket = gl.requestFramePixelsTracked(maxEdge) { px, w, h ->
                         if (cont.isActive) cont.resume(Triple(px, w, h))
                     }
-                    cont.invokeOnCancellation { gl.cancelFramePixels() }
+                    cont.invokeOnCancellation { gl.cancelFramePixels(ticket) }
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -519,18 +546,52 @@ fun CameraScreen(
             delay(1500)
             // 场景识别是锦上添花：任何一步出问题都只跳过本轮，绝不让首页闪退。
             try {
-                val decision = withContext(Dispatchers.Default) {
+                val (decision, decisionSignal) = withContext(Dispatchers.Default) {
                     val frame = grabSceneFrame() ?: return@withContext null
                     val signal = SceneSignalExtractor.fromPixels(frame.first, frame.second, frame.third)
                     val scene = sceneStabilizer.submit(SceneClassifier.classify(signal))
-                    SceneClassifier.decide(signal, scene, 2f)
+                    // 信号和决策一起带出去：HDR 判断要用原始的高光 / 暗部裁切比例，不重复算一遍
+                    SceneClassifier.decide(signal, scene, 2f) to signal
                 } ?: continue
                 val scene = decision.scene
+                // ── 自动 HDR：逆光 / 大光比时切厂商扩展 ─────────────────
+                // 放在「场景没变就跳过」之前：高光比是逐帧变化的，不能只靠场景变化触发。
+                // 带滞回：连续 2 帧需要才开，连续 4 帧不需要才关，避免临界光线下反复重绑闪烁。
+                // 只在懒人模式且用户没关掉时生效；录像中不切（重绑会打断录制）。
+                if (settings.autoHdr && smartMode == SmartCaptureMode.LAZY && !isRecordingVideo) {
+                    if (hdrAdvisor.submit(HdrAdvisor.wantsHdr(decisionSignal, scene))) {
+                        hdrWanted = hdrAdvisor.active
+                        activeFieldBanner = if (hdrWanted) "高光比场景，已开启 HDR" else null
+                    }
+                } else if (hdrAdvisor.active) {
+                    hdrAdvisor.reset()
+                    hdrWanted = false
+                }
+                // HDR 期间不叠滤镜 / 曝光建议，但继续取帧判断何时退出
+                val hdrBusy = hdrWanted
+                // ── 按内容切焦段 ────────────────────────────────────────
+                // 放在「场景没变就跳过」之前：人在画面里的远近一直在变，不能只靠场景变化触发。
+                if (smartMode == SmartCaptureMode.LAZY && !focalAutoYielded) {
+                    val advice = FocalAdvisor.recommend(scene, trackedBody)
+                    if (advice != null && (lastAutoFocalMm == null || !FocalAdvisor.isSameFocal(lastAutoFocalMm!!, advice.equivalentMm))) {
+                        val base = container.hardwareProfile.lenses
+                            .firstOrNull { it.cameraId == activeCameraId }?.equivalent35mm ?: 24
+                        val ratio = FocalAdvisor.zoomRatioFor(advice.equivalentMm, base)
+                        val ratioRounded = (ratio * 20f).toInt() / 20f
+                        if (kotlin.math.abs(ratioRounded - zoomRatio) > 0.1f) {
+                            zoomRatio = ratioRounded
+                            container.cameraEngine.setZoomRatio(ratioRounded)
+                            activeFieldBanner = advice.reason
+                            lastAutoFocalMm = advice.equivalentMm
+                        }
+                    }
+                }
                 if (scene == lastAutoScene) continue
                 lastAutoScene = scene
                 when (smartMode) {
                     SmartCaptureMode.LAZY -> {
-                        if (lazyAutoFilterYielded) continue
+                        // 用户调过滤镜，或正处于 HDR：不叠滤镜
+                        if (lazyAutoFilterYielded || hdrBusy) continue
                         selectedPresetId = decision.presetId
                         filterStrength = decision.strength
                         activeFieldBanner = decision.headline
@@ -567,6 +628,8 @@ fun CameraScreen(
         lastAutoScene = null
         proAutoExposureYielded = false
         lazyAutoFilterYielded = false
+        focalAutoYielded = false
+        lastAutoFocalMm = null
         when (smartMode) {
             SmartCaptureMode.LAZY -> {
                 proSavedPresetId = selectedPresetId
@@ -607,6 +670,51 @@ fun CameraScreen(
     // 切到专业模式或录像时收起蒙版
     LaunchedEffect(smartMode, isRecordingVideo) {
         if (smartMode != SmartCaptureMode.LAZY || isRecordingVideo) poseVisible = false
+    }
+
+    // ── 贴合式引导：实时检测真人骨骼，把模板套到人身上 ───────────────────
+    // 控制器只依赖「取一帧」这个抽象，不认识相机；帧的来源（GL 回读 / PreviewView）由这里决定。
+    // 每次必须返回一张**新**位图，控制器用完会回收它。
+    val poseCoach = remember(context) {
+        PoseCoachController(
+            scope = scope,
+            frameSource = {
+                val pixels = grabSceneFrame(PoseCoachController.FRAME_EDGE) ?: return@PoseCoachController null
+                val (px, pw, ph) = pixels
+                val frame = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                frame.setPixels(px, 0, pw, 0, 0, pw, ph)
+                frame
+            },
+            detectorFactory = { PoseLandmarkDetector.create(context) },
+            onMatched = { container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_MATCHED) },
+        )
+    }
+    // 离开相机页时释放模型（约 5.5 MB），不在后台占着内存
+    DisposableEffect(poseCoach) {
+        onDispose { poseCoach.release() }
+    }
+    // 蒙版打开且在取景时才跑检测循环；关掉、切模式、录像、离开页面都停。
+    // 用 chromeDensity 而不是 showHud：后者在函数更后面才定义，局部变量必须先声明后使用。
+    LaunchedEffect(poseCoach) {
+        snapshotFlow { poseVisible && previewStreaming && chromeDensity != ChromeDensity.HIDDEN && !isRecordingVideo }
+            .collect { active ->
+                if (active) poseCoach.start(poseTemplate) else poseCoach.stop()
+            }
+    }
+    // 换姿势 / 翻转：把新模板交给控制器（已在运行时不会重复起循环）
+    LaunchedEffect(poseCoach, poseTemplate) {
+        if (poseVisible && previewStreaming) poseCoach.start(poseTemplate)
+    }
+    // 控制器的状态不是 Compose 状态，按检测节奏轮询读取（约 400 毫秒一帧）
+    var poseTracking by remember { mutableStateOf<PoseCoachController.Tracking?>(null) }
+    LaunchedEffect(poseCoach, poseVisible) {
+        while (poseVisible) {
+            poseTracking = poseCoach.tracking
+            trackedBody = poseTracking?.body
+            delay(120)
+        }
+        poseTracking = null
+        trackedBody = null
     }
 
     LaunchedEffect(container) {
@@ -652,6 +760,9 @@ fun CameraScreen(
     fun setZoom(z: Float) {
         zoomRatio = z
         container.cameraEngine.setZoomRatio(z)
+        // 用户亲手调了变焦：自动切焦段让路，直到切换模式
+        focalAutoYielded = true
+        lastAutoFocalMm = null
         wake()
     }
 
@@ -974,9 +1085,15 @@ fun CameraScreen(
                 )
             }
 
-            // 姿势蒙版：细线剪影浮在画面之上；纯构图模式（长按）与录像时隐藏
+            // 姿势蒙版：检测到真人时轮廓贴合到人身上，否则退回居中的静态剪影；
+            // 纯构图模式（长按）与录像时隐藏
             if (showHud && previewStreaming && settings.poseGuideEnabled) {
-                PoseMaskOverlay(pose = poseTemplate, visible = poseVisible)
+                val tracking = poseTracking
+                if (tracking != null) {
+                    PoseTrackingOverlay(template = poseTemplate, tracking = tracking)
+                } else {
+                    PoseMaskOverlay(pose = poseTemplate, visible = poseVisible)
+                }
             }
 
             if (flashAlpha > 0.01f) {
@@ -1228,6 +1345,9 @@ fun CameraScreen(
                 PoseGuideBar(
                     pose = poseTemplate,
                     mirrored = poseMirrored,
+                    // 贴合式引导：有真人检测结果时，直接告诉模特该往哪动
+                    coachHint = poseTracking?.let { it.verdict.hint ?: it.framing },
+                    matched = poseTracking?.verdict?.matched == true,
                     onPrevious = {
                         poseId = PoseGuide.previous(poseId)
                         container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)

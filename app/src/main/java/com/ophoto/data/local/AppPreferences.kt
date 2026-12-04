@@ -132,6 +132,8 @@ data class UserSettings(
     val poseGuideEnabled: Boolean = true,
     /** 识别到人像场景时自动浮出姿势蒙版；关闭后只从工具行手动打开。 */
     val poseGuideAutoShow: Boolean = true,
+    /** 自然场景自动 HDR：识别到逆光 / 大光比时切厂商 HDR 扩展（设备不支持时自动忽略）。 */
+    val autoHdr: Boolean = true,
 )
 
 class AppPreferences(private val context: Context) {
@@ -182,6 +184,7 @@ class AppPreferences(private val context: Context) {
         val UI_SOUND_ENABLED = booleanPreferencesKey("ui_sound_enabled")
         val POSE_GUIDE_ENABLED = booleanPreferencesKey("pose_guide_enabled")
         val POSE_GUIDE_AUTO_SHOW = booleanPreferencesKey("pose_guide_auto_show")
+        val AUTO_HDR = booleanPreferencesKey("auto_hdr")
     }
 
     /** 唯一的「DataStore → UserSettings」映射，读写共用，避免两处手写漂移。 */
@@ -241,6 +244,7 @@ class AppPreferences(private val context: Context) {
             uiSoundEnabled = this[Keys.UI_SOUND_ENABLED] ?: true,
             poseGuideEnabled = this[Keys.POSE_GUIDE_ENABLED] ?: true,
             poseGuideAutoShow = this[Keys.POSE_GUIDE_AUTO_SHOW] ?: true,
+            autoHdr = this[Keys.AUTO_HDR] ?: true,
         )
     }
 
@@ -295,6 +299,7 @@ class AppPreferences(private val context: Context) {
             pref[Keys.UI_SOUND_ENABLED] = next.uiSoundEnabled
             pref[Keys.POSE_GUIDE_ENABLED] = next.poseGuideEnabled
             pref[Keys.POSE_GUIDE_AUTO_SHOW] = next.poseGuideAutoShow
+            pref[Keys.AUTO_HDR] = next.autoHdr
         }
     }
 

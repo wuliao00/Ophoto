@@ -168,10 +168,16 @@ data class VideoResult(
  */
 interface ICameraEngine {
     val recordingState: StateFlow<VideoRecordingState>
+    /**
+     * 绑定相机会话。
+     *
+     * @param hdrRequested 是否请求开启厂商 HDR 扩展。设备不支持时实现方自动退回普通绑定。
+     */
     suspend fun bindSession(
         lifecycleOwner: LifecycleOwner,
         surfaceProvider: Preview.SurfaceProvider,
         cameraId: String,
+        hdrRequested: Boolean = false,
     )
     suspend fun openCamera(cameraId: String)
     suspend fun closeCamera()

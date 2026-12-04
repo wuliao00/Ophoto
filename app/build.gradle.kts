@@ -152,6 +152,8 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.video)
     implementation(libs.androidx.camera.view)
+    implementation(libs.androidx.camera.extensions)
+    implementation(libs.mediapipe.tasks.vision)
 
     // Room + DataStore + Exif + Window (Foldable dual-pane)
     implementation(libs.androidx.room.runtime)

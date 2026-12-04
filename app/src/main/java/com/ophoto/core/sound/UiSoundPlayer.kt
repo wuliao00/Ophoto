@@ -19,7 +19,7 @@ import com.ophoto.core.log.SafeLogger
  */
 class UiSoundPlayer(context: Context) {
 
-    enum class Cue { MODE_LAZY, MODE_PRO, POSE_SWITCH }
+    enum class Cue { MODE_LAZY, MODE_PRO, POSE_SWITCH, POSE_MATCHED }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
@@ -39,6 +39,7 @@ class UiSoundPlayer(context: Context) {
     private val lazyId: Int = soundPool.load(context, R.raw.mode_lazy, 1)
     private val proId: Int = soundPool.load(context, R.raw.mode_pro, 1)
     private val poseId: Int = soundPool.load(context, R.raw.pose_switch, 1)
+    private val matchId: Int = soundPool.load(context, R.raw.pose_matched, 1)
 
     fun play(cue: Cue) {
         if (!enabled) return
@@ -51,9 +52,15 @@ class UiSoundPlayer(context: Context) {
             Cue.MODE_LAZY -> lazyId
             Cue.MODE_PRO -> proId
             Cue.POSE_SWITCH -> poseId
+            Cue.POSE_MATCHED -> matchId
         }
-        // 姿势切换是高频轻操作，音量比模式切换更收敛（Deference）
-        val volume = if (cue == Cue.POSE_SWITCH) 0.55f else 0.9f
+        // 姿势切换是高频轻操作，音量比模式切换更收敛（Deference）；
+        // 达标音是「可以拍了」的确认，给足音量但只响一次
+        val volume = when (cue) {
+            Cue.POSE_SWITCH -> 0.55f
+            Cue.POSE_MATCHED -> 0.8f
+            else -> 0.9f
+        }
         runCatching { soundPool.play(id, volume, volume, 1, 0, 1f) }
             .onFailure { SafeLogger.warn(TAG, "play failed: ${it.javaClass.simpleName}") }
     }

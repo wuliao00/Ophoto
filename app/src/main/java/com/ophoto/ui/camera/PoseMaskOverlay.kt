@@ -134,6 +134,10 @@ fun PoseMaskOverlay(
 /**
  * 姿势引导控制条：切换 / 翻转 / 关闭，以及一句给模特的动作提示。
  * 放在快门上方，FULL 密度下出现；工具栏自动隐去时一并淡出，只留剪影。
+ *
+ * @param coachHint 贴合式引导的实时提示（来自 [com.ophoto.engine.pose.PoseCoach]）。
+ *   有值时优先显示它——告诉模特「现在该往哪动」，比姿势名称更有用；为 null 时显示姿势名称与通用提示。
+ * @param matched 是否已达标；达标时提示条变成金色，给出明确的「可以拍了」。
  */
 @Composable
 fun PoseGuideBar(
@@ -144,6 +148,8 @@ fun PoseGuideBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     mirrored: Boolean = false,
+    coachHint: String? = null,
+    matched: Boolean = false,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -154,13 +160,17 @@ fun PoseGuideBar(
         Row(
             modifier = Modifier
                 .clip(OphotoShape.Chip)
-                .background(Color(0xCC0B0D12)),
+                .background(if (matched) BrassGold.copy(alpha = 0.88f) else Color(0xCC0B0D12)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${pose.id.label} · ${pose.modelHint}",
+                text = when {
+                    matched -> "姿势对了，可以拍了"
+                    coachHint != null -> coachHint
+                    else -> "${pose.id.label} · ${pose.modelHint}"
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.92f),
+                color = if (matched) Color(0xFF1A1408) else Color.White.copy(alpha = 0.92f),
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )

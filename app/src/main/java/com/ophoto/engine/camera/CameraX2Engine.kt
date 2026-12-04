@@ -101,6 +101,17 @@ class CameraX2Engine(
     /** 最近一次失败的绑定原因（用于抛给 UI 人类可读文本）。 */
     private var lastBindError: String? = null
 
+    /** 厂商扩展管理器；第一次需要 HDR 时才初始化。 */
+    private var extensionsManager: androidx.camera.extensions.ExtensionsManager? = null
+
+    /** 当前会话是否真的以 HDR 扩展绑定成功（设备不支持或绑定失败时为 false）。 */
+    var hdrActive: Boolean = false
+        private set
+
+    /** 设备是否支持当前镜头的 HDR 扩展；未知时为 null（还没查询过）。 */
+    var hdrSupported: Boolean? = null
+        private set
+
     /** 真实预览分辨率。 */
     var previewFormat: PreviewFormatInfo = PreviewFormatInfo()
         private set
@@ -109,20 +120,35 @@ class CameraX2Engine(
     var lastEvApplied: Pair<Int, Float>? = null
         private set
 
+    /**
+     * 绑定相机会话。
+     *
+     * @param hdrRequested 是否请求开启厂商 HDR 扩展。设备不支持、或扩展绑定失败时，
+     *   自动退回普通绑定——**HDR 只是锦上添花，绝不能因为它让取景黑屏**。
+     */
     override suspend fun bindSession(
         lifecycleOwner: LifecycleOwner,
         surfaceProvider: Preview.SurfaceProvider,
         cameraId: String,
+        hdrRequested: Boolean,
     ) = withContext(Dispatchers.Main) {
         lastLifecycleOwner = lifecycleOwner
         lastSurfaceProvider = surfaceProvider
         activeCameraId = cameraId
+        hdrActive = false
 
         val provider = cameraProvider ?: ProcessCameraProvider.getInstance(context).await().also {
             cameraProvider = it
         }
 
         val selector = buildSelectorForCameraId(cameraId)
+
+        // 厂商 HDR 扩展：把 selector 换成「扩展已启用」的版本。设备不支持时为 null。
+        val hdrSelector: CameraSelector? = if (hdrRequested) {
+            resolveHdrSelector(provider, selector)
+        } else {
+            null
+        }
 
         // 预览用例：优先 4:3 的取景比率，与拍照输出一致，避免观感剪刀差。
         fun buildPreview(): Preview = Preview.Builder()
@@ -165,44 +191,59 @@ class CameraX2Engine(
         var degradedReason: String? = null
         var successfulLabel: String? = null
 
-        val attempts: List<Pair<String, suspend () -> Camera>> = listOf(
-            "UHD_PHOTO_AND_VIDEO" to {
+        val attempts: List<Pair<String, suspend () -> Camera>> = buildList {
+            // 厂商 HDR：只绑「预览 + 拍照」。扩展模式下多绑一个录像用例最容易失败，
+            // 而 HDR 对录像本来就不适用。失败则自动落到下面的普通绑定。
+            if (hdrSelector != null) {
+                add("HDR_PHOTO" to {
+                    provider.unbindAll()
+                    preview = buildPreview()
+                    imageCapture = buildImageCapture(highRes = false)
+                    highResPhoto = false
+                    val camera = provider.bindToLifecycle(lifecycleOwner, hdrSelector, preview, imageCapture)
+                    hdrActive = true
+                    camera
+                })
+            }
+            add("UHD_PHOTO_AND_VIDEO" to {
                 provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, videoCapture)
-            },
-            "PHOTO_AND_VIDEO" to {
+            })
+            add("PHOTO_AND_VIDEO" to {
                 provider.unbindAll()
                 preview = buildPreview()
                 imageCapture = buildImageCapture(highRes = false)
                 highResPhoto = false
                 provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, videoCapture)
-            },
-            "PHOTO_ONLY" to {
+            })
+            add("PHOTO_ONLY" to {
                 provider.unbindAll()
                 preview = buildPreview()
                 imageCapture = buildImageCapture(highRes = false)
                 highResPhoto = false
                 provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
-            },
-            "PREVIEW_ONLY" to {
+            })
+            add("PREVIEW_ONLY" to {
                 provider.unbindAll()
                 preview = buildPreview()
                 imageCapture = buildImageCapture(highRes = false)
                 highResPhoto = false
                 provider.bindToLifecycle(lifecycleOwner, selector, preview)
-            },
-        )
+            })
+        }
 
         for ((label, attempt) in attempts) {
             try {
                 bound = attempt()
                 successfulLabel = label
-                videoAvailable = label != "PHOTO_ONLY" && label != "PREVIEW_ONLY"
-                if (label != "UHD_PHOTO_AND_VIDEO" && degradedReason == null) {
+                videoAvailable = label != "PHOTO_ONLY" && label != "PREVIEW_ONLY" && label != "HDR_PHOTO"
+                if (label != "UHD_PHOTO_AND_VIDEO" && label != "HDR_PHOTO" && degradedReason == null) {
                     degradedReason = "已降级为 $label 模式"
                 }
-                SafeLogger.info("CameraX2Engine", "bind ok: $label lens=$cameraId")
+                SafeLogger.info("CameraX2Engine", "bind ok: $label lens=$cameraId hdr=$hdrActive")
                 break
             } catch (e: Exception) {
+                // 扩展绑定失败：明确回到「未启用」，不让 HUD 显示一个假的 HDR 状态
+                if (label == "HDR_PHOTO") hdrActive = false
                 lastBindError = describeCameraBindingFailure(e)
                 if (degradedReason == null) {
                     degradedReason = lastBindError
@@ -643,6 +684,39 @@ class CameraX2Engine(
 
     /** 当前绑定会话能力（供设置页体检卡显示）。 */
     fun currentBinding(): CameraBindingResult? = lastBinding
+
+    /**
+     * 查询厂商 HDR 扩展是否可用，可用则返回「扩展已启用」的 selector。
+     *
+     * 任何一步失败都返回 null（= 不支持），并记下结果避免重复查询。
+     * 这是网络之外最不可控的一环：厂商实现千差万别，有的机型报告支持却绑定失败，
+     * 所以调用方必须做好「拿到非 null 也可能绑定失败」的准备（降级链已覆盖）。
+     */
+    private suspend fun resolveHdrSelector(
+        provider: ProcessCameraProvider,
+        base: CameraSelector,
+    ): CameraSelector? {
+        val manager = extensionsManager ?: runCatching {
+            androidx.camera.extensions.ExtensionsManager.getInstanceAsync(context, provider).await()
+        }.onFailure {
+            SafeLogger.warn("CameraX2Engine", "extensions manager unavailable: ${it.javaClass.simpleName}")
+        }.getOrNull()?.also { extensionsManager = it }
+
+        if (manager == null) {
+            hdrSupported = false
+            return null
+        }
+        val supported = runCatching {
+            manager.isExtensionAvailable(base, androidx.camera.extensions.ExtensionMode.HDR)
+        }.getOrDefault(false)
+        hdrSupported = supported
+        if (!supported) return null
+        return runCatching {
+            manager.getExtensionEnabledCameraSelector(base, androidx.camera.extensions.ExtensionMode.HDR)
+        }.onFailure {
+            SafeLogger.warn("CameraX2Engine", "hdr selector unavailable: ${it.javaClass.simpleName}")
+        }.getOrNull()
+    }
 
     private fun buildSelectorForCameraId(cameraId: String): CameraSelector {
         return CameraSelector.Builder()
