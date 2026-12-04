@@ -19,7 +19,7 @@ All notable changes to **Ophoto (`com.ophoto`)** will be documented in this file
 - **极简**：控制条四个按钮，没有子菜单。
 
 ### 工程
-- 姿势库 `engine/pose/PoseGuide` 为纯 Kotlin 实现（归一化 3:4 设计画框，等比缩放并居中），配套 9 项单元测试；绘制层在 `ui/camera/PoseMaskOverlay`。
+- 姿势库 `engine/pose/PoseGuide` 为纯 Kotlin 实现（归一化 3:4 设计画框，等比缩放并居中），配套 10 项单元测试；绘制层在 `ui/camera/PoseMaskOverlay`。
 - 新增偏好 `poseGuideEnabled`（默认开）与 `poseGuideAutoShow`（默认开）。
 
 ### 验证
