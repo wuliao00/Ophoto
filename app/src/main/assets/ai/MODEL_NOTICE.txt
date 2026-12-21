@@ -1,0 +1,4 @@
+pose_landmarker_lite.task — Google MediaPipe Pose Landmarker (Lite, float16)
+Source: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+Bytes: 5,777,746  SHA-256: 59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a
+License: Apache-2.0 (Google LLC, mediapipe). Bundled unmodified; runs fully on-device, no network.

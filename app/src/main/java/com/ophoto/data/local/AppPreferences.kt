@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import com.ophoto.engine.composition.CompositionAssistMode
 
 private val Context.ophotoDataStore: DataStore<Preferences> by preferencesDataStore(name = "ophoto_settings")
 
@@ -132,6 +133,22 @@ data class UserSettings(
     val poseGuideEnabled: Boolean = true,
     /** 识别到人像场景时自动浮出姿势蒙版；关闭后只从工具行手动打开。 */
     val poseGuideAutoShow: Boolean = true,
+
+    // ── 构图辅助 / AI 焦段 / 参考图（v1.12.0）──────────────────
+    /** 构图辅助模式：关闭 / 单网格 / 全网格 / 智能构图（按场景+主体自动选线）。 */
+    val compositionAssistMode: CompositionAssistMode = CompositionAssistMode.SMART,
+    /** AI 焦段顾问总开关：按场景+主体距离推荐等效焦距。 */
+    val aiFocalAdvisorEnabled: Boolean = true,
+    /** 参考图叠层：把参考照片以可调透明度叠在取景画面上对位模仿。 */
+    val referenceOverlayEnabled: Boolean = false,
+    /** 参考图来源 id（内置图库 id 或 "user" 表示自选照片）。 */
+    val referencePhotoId: String = "",
+    /** 自选参考图 content URI（OpenDocument 持久授权）。 */
+    val referenceUserUri: String = "",
+    /** 参考图不透明度 0.1–0.9。 */
+    val referenceOpacity: Float = 0.45f,
+    /** 参考图是否水平镜像（自拍/反光板场景对位用）。 */
+    val referenceMirrored: Boolean = false,
 )
 
 class AppPreferences(private val context: Context) {
@@ -182,6 +199,13 @@ class AppPreferences(private val context: Context) {
         val UI_SOUND_ENABLED = booleanPreferencesKey("ui_sound_enabled")
         val POSE_GUIDE_ENABLED = booleanPreferencesKey("pose_guide_enabled")
         val POSE_GUIDE_AUTO_SHOW = booleanPreferencesKey("pose_guide_auto_show")
+        val COMPOSITION_ASSIST_MODE = stringPreferencesKey("composition_assist_mode")
+        val AI_FOCAL_ADVISOR = booleanPreferencesKey("ai_focal_advisor_enabled")
+        val REFERENCE_OVERLAY = booleanPreferencesKey("reference_overlay_enabled")
+        val REFERENCE_PHOTO_ID = stringPreferencesKey("reference_photo_id")
+        val REFERENCE_USER_URI = stringPreferencesKey("reference_user_uri")
+        val REFERENCE_OPACITY = floatPreferencesKey("reference_opacity")
+        val REFERENCE_MIRRORED = booleanPreferencesKey("reference_mirrored")
     }
 
     /** 唯一的「DataStore → UserSettings」映射，读写共用，避免两处手写漂移。 */
@@ -198,6 +222,8 @@ class AppPreferences(private val context: Context) {
             raw?.let { runCatching { ViewfinderBrightnessMode.valueOf(it) }.getOrNull() } ?: ViewfinderBrightnessMode.BALANCED
         fun smart(raw: String?) =
             raw?.let { runCatching { SmartCaptureMode.valueOf(it) }.getOrNull() } ?: SmartCaptureMode.LAZY
+        fun assist(raw: String?) =
+            raw?.let { runCatching { CompositionAssistMode.valueOf(it) }.getOrNull() } ?: CompositionAssistMode.SMART
         return UserSettings(
             shutterSound = this[Keys.SHUTTER_SOUND] ?: true,
             compositionGuide = enum(this[Keys.COMPOSITION_GUIDE], CompositionGuideType.RULE_OF_THIRDS),
@@ -241,6 +267,13 @@ class AppPreferences(private val context: Context) {
             uiSoundEnabled = this[Keys.UI_SOUND_ENABLED] ?: true,
             poseGuideEnabled = this[Keys.POSE_GUIDE_ENABLED] ?: true,
             poseGuideAutoShow = this[Keys.POSE_GUIDE_AUTO_SHOW] ?: true,
+            compositionAssistMode = assist(this[Keys.COMPOSITION_ASSIST_MODE]),
+            aiFocalAdvisorEnabled = this[Keys.AI_FOCAL_ADVISOR] ?: true,
+            referenceOverlayEnabled = this[Keys.REFERENCE_OVERLAY] ?: false,
+            referencePhotoId = this[Keys.REFERENCE_PHOTO_ID] ?: "",
+            referenceUserUri = this[Keys.REFERENCE_USER_URI] ?: "",
+            referenceOpacity = (this[Keys.REFERENCE_OPACITY] ?: 0.45f).coerceIn(0.1f, 0.9f),
+            referenceMirrored = this[Keys.REFERENCE_MIRRORED] ?: false,
         )
     }
 
@@ -295,6 +328,13 @@ class AppPreferences(private val context: Context) {
             pref[Keys.UI_SOUND_ENABLED] = next.uiSoundEnabled
             pref[Keys.POSE_GUIDE_ENABLED] = next.poseGuideEnabled
             pref[Keys.POSE_GUIDE_AUTO_SHOW] = next.poseGuideAutoShow
+            pref[Keys.COMPOSITION_ASSIST_MODE] = next.compositionAssistMode.name
+            pref[Keys.AI_FOCAL_ADVISOR] = next.aiFocalAdvisorEnabled
+            pref[Keys.REFERENCE_OVERLAY] = next.referenceOverlayEnabled
+            pref[Keys.REFERENCE_PHOTO_ID] = next.referencePhotoId
+            pref[Keys.REFERENCE_USER_URI] = next.referenceUserUri
+            pref[Keys.REFERENCE_OPACITY] = next.referenceOpacity.coerceIn(0.1f, 0.9f)
+            pref[Keys.REFERENCE_MIRRORED] = next.referenceMirrored
         }
     }
 
