@@ -1,7 +1,7 @@
 {
-  "version": "1.11.0",
-  "version_code": 21,
-  "tag": "v1.11.0",
+  "version": "1.12.0",
+  "version_code": 22,
+  "tag": "v1.12.0",
   "channel": "stable",
-  "codename": "Pose Guide · 姿势蒙版"
+  "codename": "Reference Frame · AI Focal & Smart Composition"
 }

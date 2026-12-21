@@ -42,6 +42,27 @@ val releaseKeyPassword: String? = System.getenv("OPHOTO_RELEASE_KEY_PASSWORD")
     ?.takeIf { it.isNotBlank() }
     ?: keystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
 
+// 参考图库构建期生成：母版照片 -> 多画幅高清参考图（见 tools/AssetGenerator.java）。
+// 生成产物约 165MB，只进 APK 不进仓库；merge*Assets 与 preBuild 都依赖本任务，
+// 保证任何入口（assemble / unit test / lint）构建前图库已就位。
+val generatedReferenceAssetsDir = layout.buildDirectory.dir("generated/ophotoReferenceAssets").get().asFile
+val generateReferenceLibrary = tasks.register<Exec>("generateReferenceLibrary") {
+    outputs.dir(generatedReferenceAssetsDir)
+    inputs.dir(file("src/main/assets/demo"))
+    inputs.dir(file("src/main/assets/reference_masters"))
+    inputs.file(rootProject.file("tools/AssetGenerator.java"))
+    commandLine(
+        "java",
+        rootProject.file("tools/AssetGenerator.java").absolutePath,
+        generatedReferenceAssetsDir.absolutePath,
+        file("src/main/assets").absolutePath,
+    )
+}
+tasks.whenTaskAdded {
+    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(generateReferenceLibrary)
+}
+tasks.named("preBuild") { dependsOn(generateReferenceLibrary) }
+
 val hasReleaseSigning = releaseStoreFile != null &&
     releaseStorePassword != null &&
     releaseKeyAlias != null &&
@@ -50,6 +71,12 @@ val hasReleaseSigning = releaseStoreFile != null &&
 android {
     namespace = "com.ophoto"
     compileSdk = 35
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(generatedReferenceAssetsDir)
+        }
+    }
 
     signingConfigs {
         if (sharedDebugKeystoreFile != null) {
@@ -77,8 +104,8 @@ android {
         applicationId = "com.ophoto"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.11.0"
+        versionCode = 22
+        versionName = "1.12.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -167,6 +194,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     implementation(libs.play.services.location)
     implementation(libs.zxing.core)
+    // 端侧姿态模型运行时（模型文件 assets/ai/pose_landmarker_lite.task，Apache-2.0）
+    implementation(libs.androidx.mediapipe.tasks.vision)
     implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
 

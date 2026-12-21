@@ -56,6 +56,15 @@ val TextMuted = Color(0xFF858B95)           // 辅助说明：近黑与控件底
 val TextOnAccent = Color(0xFF0A0B0D)        // 金底上的文字
 val TextBrass = Color(0xFFE5B869)
 
+/* ── v1.12.0 材质升级：渐变金与玻璃高光（Depth 再进一档） ── */
+val BrassGradientStart = Color(0xFFF4CE84)   // 金渐变亮端（AI 徽章/主按钮高光）
+val BrassGradientEnd = Color(0xFFC9973F)     // 金渐变深端
+val SurfaceGlassHi = Color(0xFF20222B)       // 玻璃浮层顶部高光面
+val SurfaceGlassLo = Color(0xFF101116)       // 玻璃浮层底部沉面
+val DockGradientTop = Color(0xE61A1C22)      // 底部 Dock 顶部（半透明）
+val DockGradientBottom = Color(0xF208090B)   // 底部 Dock 底部
+val AiMint = Color(0xFF7DE8B8)               // AI 状态点（极少使用：仅智能构图落点提示）
+
 /* ── 旧命名兼容（保留调用点，值已收敛到新色板） ── */
 val PremiumCardBg = Color(0xFF101115)
 val PremiumCardBorder = Color(0xFF23252B)

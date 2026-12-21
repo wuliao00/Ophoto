@@ -166,6 +166,12 @@ import com.ophoto.engine.pose.PoseGuide
 import com.ophoto.engine.pose.PoseId
 import com.ophoto.core.sound.UiSoundPlayer
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.Layers
+import com.ophoto.engine.composition.CompositionAssist
+import com.ophoto.engine.composition.CompositionAssistMode
+import com.ophoto.engine.focal.FocalAdvisor
+import com.ophoto.engine.pose.PoseLandmarkerEstimator
+import com.ophoto.engine.scene.SubjectSummary
 
 private enum class ProDialTab(val label: String) {
     EV("EV"),
@@ -473,6 +479,16 @@ fun CameraScreen(
         displayLift = displayLift * 0.4f + target.coerceIn(0f, 0.45f) * 0.6f
     }
 
+    // ── 端侧视觉（v1.12.0）：姿态模型主体摘要 + 最近场景信号 + 参考画幅 ──────
+    // 必须声明在场景扫描循环之前：循环里的本地函数按引用捕获先行声明的变量。
+    var poseEstimate by remember { mutableStateOf<SubjectSummary?>(null) }
+    var lastSceneSignal by remember { mutableStateOf<SceneSignal?>(null) }
+    var poseEstimator by remember { mutableStateOf<PoseLandmarkerEstimator?>(null) }
+    var referenceAspect by remember { mutableStateOf(ReferenceAspect.PHOTO) }
+    DisposableEffect(Unit) {
+        onDispose { runCatching { poseEstimator?.close() } }
+    }
+
     // ── 自动导演：约 1.5 秒看一眼画面，场景稳定后才动作 ────────────────────
     val sceneStabilizer = remember { SceneStabilizer(stableFrames = 3) }
     var lastAutoScene by remember { mutableStateOf<SmartScene?>(null) }
@@ -513,15 +529,61 @@ fun CameraScreen(
         }
     }
 
+    /** 取一帧较大的位图给端侧姿态模型（GL 回读 320px / 普通预览主线程取图）。任何失败返回 null。 */
+    suspend fun grabPoseBitmap(): android.graphics.Bitmap? {
+        try {
+            val gl = glView
+            if (gl == null) {
+                return withContext(Dispatchers.Main) {
+                    runCatching { previewView.bitmap }.getOrNull()
+                }
+            }
+            val px = withTimeoutOrNull(2500L) {
+                suspendCancellableCoroutine<Triple<IntArray, Int, Int>> { cont ->
+                    gl.requestFramePixels(320) { pxArr, w, h ->
+                        if (cont.isActive) cont.resume(Triple(pxArr, w, h))
+                    }
+                    cont.invokeOnCancellation { gl.cancelFramePixels() }
+                }
+            } ?: return null
+            return runCatching {
+                android.graphics.Bitmap.createBitmap(px.first, px.second, px.third, android.graphics.Bitmap.Config.ARGB_8888)
+            }.getOrNull()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+    }
+
     LaunchedEffect(smartMode, hasCameraPerm, previewStreaming, isRecordingVideo, sheet) {
         if (!hasCameraPerm || !previewStreaming || isRecordingVideo) return@LaunchedEffect
         while (true) {
             delay(1500)
             // 场景识别是锦上添花：任何一步出问题都只跳过本轮，绝不让首页闪退。
             try {
+                // 端侧姿态模型：每轮顺带测一次主体（模型未就绪/无主体都静默跳过，上层退回纯场景信号）
+                if (settings.aiFocalAdvisorEnabled || settings.compositionAssistMode == CompositionAssistMode.SMART) {
+                    val subject = withContext(Dispatchers.Default) {
+                        runCatching {
+                            val est = poseEstimator ?: PoseLandmarkerEstimator(context).also { poseEstimator = it }
+                            if (!est.isReady) return@runCatching null
+                            val bmp = grabPoseBitmap() ?: return@runCatching null
+                            val scaled = if (bmp.width > 320) {
+                                android.graphics.Bitmap.createScaledBitmap(
+                                    bmp, 320,
+                                    (320f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true,
+                                )
+                            } else bmp
+                            est.estimate(scaled)
+                        }.getOrNull()
+                    }
+                    poseEstimate = subject
+                }
                 val decision = withContext(Dispatchers.Default) {
                     val frame = grabSceneFrame() ?: return@withContext null
                     val signal = SceneSignalExtractor.fromPixels(frame.first, frame.second, frame.third)
+                    lastSceneSignal = signal
                     val scene = sceneStabilizer.submit(SceneClassifier.classify(signal))
                     SceneClassifier.decide(signal, scene, 2f)
                 } ?: continue
@@ -964,12 +1026,25 @@ fun CameraScreen(
 
             // 监看叠层：只在 FULL 密度下显示，避免遮挡构图
             if (showHud) {
+                val compPlan = remember(settings.compositionAssistMode, settings.compositionGuide, lastAutoScene, poseEstimate) {
+                    CompositionAssist.plan(
+                        mode = settings.compositionAssistMode,
+                        scene = lastAutoScene,
+                        subject = poseEstimate,
+                        preferredGuide = settings.compositionGuide,
+                    )
+                }
                 CompositionOverlayCanvas(
-                    guideType = settings.compositionGuide,
+                    guideType = compPlan.guides.firstOrNull() ?: CompositionGuideType.NONE,
                     showLeveler = settings.showLeveler,
                     rollDegrees = animatedRoll,
                     focusTapNormalized = focusConfig.normalizedTapX?.let { x ->
                         focusConfig.normalizedTapY?.let { y -> x to y }
+                    },
+                    extraGuides = compPlan.guides.drop(1),
+                    suggestedPoint = compPlan.suggestedPoint,
+                    subjectPoint = poseEstimate?.let { s ->
+                        if (lastAutoScene == SmartScene.PORTRAIT) s.headX to s.headY else s.centerX to s.centerY
                     },
                 )
             }
@@ -977,6 +1052,17 @@ fun CameraScreen(
             // 姿势蒙版：细线剪影浮在画面之上；纯构图模式（长按）与录像时隐藏
             if (showHud && previewStreaming && settings.poseGuideEnabled) {
                 PoseMaskOverlay(pose = poseTemplate, visible = poseVisible)
+            }
+
+            // 参考图叠层：按画幅把参考照片叠进取景中央对位（姿势蒙版下层，不抢主体）
+            if (showHud && settings.referenceOverlayEnabled) {
+                ReferenceImageOverlay(
+                    photoId = settings.referencePhotoId,
+                    userUri = settings.referenceUserUri,
+                    aspect = referenceAspect,
+                    opacity = settings.referenceOpacity,
+                    mirrored = settings.referenceMirrored,
+                )
             }
 
             if (flashAlpha > 0.01f) {
@@ -1076,7 +1162,7 @@ fun CameraScreen(
                             streaming = previewStreaming,
                             resolution = previewResolution,
                             frameLuma = frameLuma,
-                            zoomLabel = formatZoomLabel(zoomRatio),
+                            zoomLabel = "${formatZoomLabel(zoomRatio)} · ${FocalAdvisor.zoomToMm(zoomRatio)}mm",
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.72f),
@@ -1215,7 +1301,25 @@ fun CameraScreen(
 
             // 变焦：单行胶囊，恒常可见（拍摄核心操作）；纯构图模式下最简
             if (hasCameraPerm && chromeDensity != ChromeDensity.HIDDEN) {
-                ZoomPillRow(zoomRatio = zoomRatio, onZoom = { setZoom(it) })
+                val focalAdvice = remember(lastAutoScene, poseEstimate, lastSceneSignal) {
+                    FocalAdvisor.advise(
+                        scene = lastAutoScene ?: SmartScene.STANDARD,
+                        signal = lastSceneSignal,
+                        subject = poseEstimate,
+                        availableZooms = ZOOM_PRESETS,
+                        currentZoom = zoomRatio,
+                    )
+                }
+                FocalAdvisorRail(
+                    advice = focalAdvice,
+                    currentZoom = zoomRatio,
+                    enabled = settings.aiFocalAdvisorEnabled,
+                    zoomPresets = ZOOM_PRESETS,
+                    onApplyZoom = { setZoom(it) },
+                    onToggleEnabled = { v ->
+                        scope.launch { container.preferences.update { it.copy(aiFocalAdvisorEnabled = v) } }
+                    },
+                )
                 Spacer(Modifier.height(10.dp))
             }
 
@@ -1307,7 +1411,15 @@ fun CameraScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(if (isRecordingVideo) RoundedCornerShape(12.dp) else CircleShape)
-                            .background(if (isRecordingVideo) AlertCrimson else if (isCapturingPhoto) TextMuted else Color.White)
+                            .background(
+                                Brush.verticalGradient(
+                                    when {
+                                        isRecordingVideo -> listOf(Color(0xFFFF7A6B), Color(0xFFD92B2B))
+                                        isCapturingPhoto -> listOf(Color(0xFF9AA0AB), Color(0xFF6E747F))
+                                        else -> listOf(Color.White, Color(0xFFD8D9DE))
+                                    },
+                                ),
+                            )
                             .semantics {
                                 contentDescription = if (isRecordingVideo) "停止录像" else if (captureMode == CameraCaptureMode.VIDEO) "开始录像" else "拍照"
                                 role = androidx.compose.ui.semantics.Role.Button
@@ -1394,14 +1506,16 @@ fun CameraScreen(
                     )
                     ToolPill(
                         icon = Icons.Rounded.GridOn,
-                        label = settings.compositionGuide.label,
-                        active = settings.compositionGuide != CompositionGuideType.NONE,
-                        onClick = {
-                            val all = CompositionGuideType.entries
-                            val next = all[(all.indexOf(settings.compositionGuide) + 1) % all.size]
-                            scope.launch { container.preferences.update { it.copy(compositionGuide = next) } }
-                            wake()
-                        },
+                        label = if (settings.compositionAssistMode == CompositionAssistMode.SMART) "智能构图" else settings.compositionGuide.label,
+                        active = settings.compositionAssistMode != CompositionAssistMode.OFF &&
+                            settings.compositionGuide != CompositionGuideType.NONE,
+                        onClick = { sheet = CameraSheet.COMPOSITION; wake() },
+                    )
+                    ToolPill(
+                        icon = Icons.Rounded.Layers,
+                        label = if (settings.referenceOverlayEnabled) "参考中" else "参考图",
+                        active = settings.referenceOverlayEnabled,
+                        onClick = { sheet = CameraSheet.REFERENCE; wake() },
                     )
                     if (smartMode == SmartCaptureMode.LAZY && settings.poseGuideEnabled) {
                         ToolPill(
@@ -1515,6 +1629,40 @@ fun CameraScreen(
                             proAutoExposureYielded = true
                         },
                     )
+                    CameraSheet.REFERENCE -> ReferenceSheetContent(
+                        enabled = settings.referenceOverlayEnabled,
+                        selectedId = settings.referencePhotoId,
+                        userUri = settings.referenceUserUri,
+                        aspect = referenceAspect,
+                        opacity = settings.referenceOpacity,
+                        mirrored = settings.referenceMirrored,
+                        onEnabledChange = { v -> scope.launch { container.preferences.update { it.copy(referenceOverlayEnabled = v) } } },
+                        onSelect = { id -> scope.launch { container.preferences.update { it.copy(referencePhotoId = id) } } },
+                        onUserUri = { uri -> scope.launch { container.preferences.update { it.copy(referenceUserUri = uri) } } },
+                        onAspectChange = { referenceAspect = it },
+                        onOpacityChange = { v -> scope.launch { container.preferences.update { it.copy(referenceOpacity = v) } } },
+                        onMirroredChange = { v -> scope.launch { container.preferences.update { it.copy(referenceMirrored = v) } } },
+                        onApplySuggestedFocal = { mm -> setZoom(FocalAdvisor.snapToDevice(mm, ZOOM_PRESETS)) },
+                    )
+                    CameraSheet.COMPOSITION -> CompositionSheetContent(
+                        assistMode = settings.compositionAssistMode,
+                        guideType = settings.compositionGuide,
+                        plan = CompositionAssist.plan(
+                            mode = settings.compositionAssistMode,
+                            scene = lastAutoScene,
+                            subject = poseEstimate,
+                            preferredGuide = settings.compositionGuide,
+                        ),
+                        sceneLabel = lastAutoScene?.label,
+                        onModeChange = { m -> scope.launch { container.preferences.update { it.copy(compositionAssistMode = m) } } },
+                        onGuideChange = { g ->
+                            scope.launch {
+                                container.preferences.update {
+                                    it.copy(compositionGuide = g, compositionAssistMode = CompositionAssistMode.SINGLE)
+                                }
+                            }
+                        },
+                    )
                     null -> Unit
                 }
             },
@@ -1522,7 +1670,7 @@ fun CameraScreen(
     }
 }
 
-private enum class CameraSheet { FILTERS, BRIGHTNESS, MORE, PRO }
+private enum class CameraSheet { FILTERS, BRIGHTNESS, MORE, PRO, REFERENCE, COMPOSITION }
 
 /* ── 小组件 ─────────────────────────────────────────────────────────────── */
 
@@ -1554,6 +1702,7 @@ private fun ToolPill(
         modifier = Modifier
             .pressScale()
             .clip(RoundedCornerShape(12.dp))
+            .background(if (active) BrassGoldSoft else Color.Transparent, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

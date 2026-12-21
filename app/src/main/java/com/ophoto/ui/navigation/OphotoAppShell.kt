@@ -61,6 +61,12 @@ import com.ophoto.ui.editor.GalleryEditorScreen
 import com.ophoto.ui.filter.FilterLibraryScreen
 import com.ophoto.ui.settings.SettingsScreen
 import com.ophoto.ui.theme.BrassGold
+import com.ophoto.ui.theme.BrassGoldSoft
+import com.ophoto.ui.theme.BrassGradientEnd
+import com.ophoto.ui.theme.BrassGradientStart
+import com.ophoto.ui.theme.DockGradientBottom
+import com.ophoto.ui.theme.SurfaceGlassHi
+import com.ophoto.ui.theme.TextOnAccent
 import com.ophoto.ui.theme.ControlPillBg
 import com.ophoto.ui.theme.HairlineBorder
 import com.ophoto.ui.theme.MaterialHairline
@@ -147,8 +153,8 @@ fun OphotoAppShell(
                     // 相机/暗房：画面延伸到状态栏与导航栏之下（全屏画布）。
                     // 相机控件通过 bottomInset 抬高到标签栏之上；暗房自己留出 66dp。
                     .then(if (fullBleed) Modifier else Modifier.statusBarsPadding())
-                    .padding(bottom = if (fullBleed) 0.dp else 74.dp),
-                bottomInset = 70.dp,
+                    .padding(bottom = if (fullBleed) 0.dp else 78.dp),
+                bottomInset = 74.dp,
             )
 
             BottomChrome(
@@ -181,10 +187,15 @@ private fun BottomChrome(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaterialRegular)
-                .border(0.7.dp, MaterialHairline, RoundedCornerShape(24.dp))
+                .height(62.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(SurfaceGlassHi, MaterialRegular, DockGradientBottom),
+                    ),
+                    RoundedCornerShape(26.dp),
+                )
+                .border(0.7.dp, MaterialHairline, RoundedCornerShape(26.dp))
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -214,25 +225,44 @@ private fun NavTab(
     Column(
         modifier = modifier
             .scale(if (pressed) 0.94f else 1f)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (selected) BrassGoldSoft else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(
-            imageVector = dest.icon,
-            contentDescription = dest.label,
-            tint = if (selected) BrassGold else TextMuted,
-            modifier = Modifier.size(21.dp).scale(iconScale),
-        )
-        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(
+                    if (selected) Brush.verticalGradient(listOf(BrassGradientStart, BrassGradientEnd))
+                    else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = dest.icon,
+                contentDescription = dest.label,
+                tint = if (selected) TextOnAccent else TextMuted,
+                modifier = Modifier.size(18.dp).scale(iconScale),
+            )
+        }
+        Spacer(Modifier.height(2.dp))
         Text(
             text = dest.label,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
             color = if (selected) BrassGold else TextMuted,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+        Spacer(Modifier.height(2.dp))
+        Box(
+            Modifier
+                .size(width = if (selected) 14.dp else 4.dp, height = 3.dp)
+                .clip(CircleShape)
+                .background(if (selected) BrassGold else Color.Transparent),
         )
     }
 }
@@ -275,7 +305,10 @@ private fun SideRail(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) BrassGold else Color.Transparent)
+                    .background(
+                        if (selected) Brush.horizontalGradient(listOf(BrassGradientStart, BrassGradientEnd))
+                        else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)),
+                    )
                     .clickable { onSelect(dest) }
                     .padding(vertical = 9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
