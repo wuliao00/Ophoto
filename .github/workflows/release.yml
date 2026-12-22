@@ -52,7 +52,10 @@ jobs:
         run: |
           set -euo pipefail
           echo "Waiting for CI workflow ci.yml at $GITHUB_SHA"
-          for attempt in $(seq 1 18); do
+          # Cold-cache CI can take ~12 minutes on main (v1.12.0: 04:07:50Z -> 04:20:02Z).
+          # The previous 18 x 20s budget (~6 min) timed out while CI was still healthy and
+          # made the post-merge release run fail; allow up to ~20 minutes instead.
+          for attempt in $(seq 1 60); do
             gh api --paginate \
               "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" \
               --jq '.workflow_runs[] | [.id, .event, .status, (.conclusion // ""), .html_url] | @tsv' \
