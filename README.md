@@ -6,10 +6,24 @@
 [![Stack](https://img.shields.io/badge/Kotlin%202.0-Compose%20%2B%20Camera2%20%2B%20OpenGL%20ES%203.0-E5B869)](app/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v1.9.0 Steady Frame & Trusted Craft 正式签名版 (`Ophoto-v1.9.0-release.apk`)**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
+> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v2.0.0 Quiet Vision 正式签名版**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
 > **英文文档 / English README**: [README.en.md](README.en.md) · **架构与安全规范**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **浏览器实时光学预览台**: [`docs/web-studio/index.html`](docs/web-studio/index.html)
 
 **Ophoto**（包名：`com.ophoto`）是一款专为 **OPPO / OnePlus（一加）/ realme 真我（ColorOS 13–17 / OxygenOS / realme UI）** 深度打磨、同时完整兼容主流 Android 8.0+（API 26–35）机型的**专业光学相机、实时 3D LUT 胶片调色、系统大师模式悬浮窗与摄影现场助手一体化应用**。
+
+---
+
+## v2.0.0 界面重做 · Quiet Vision
+
+按《Ophoto v2 交互原型（优化版）》重新收敛的一套设计系统与三个主页面。暗色留给看图的取景器与图库，纸面留给读字的设置页；**一屏一金、悬浮信息 ≤2 条、触控 ≥44dp** 三条硬约束贯穿始终。
+
+- **设计系统**：暗色 / 纸面两套令牌（`#0C0C0D` 取景底、`#F4F1E9` 暖白字、`#F4CE84` 唯一主操作金、`#C9973F` 选中描边、`#F2EFE7` 纸面）；Display 44 / Title 28 / Headline 20 / Body 15 / Caption 12 / Mono 11 六级字阶；30 枚 24 网格 · 1.75 描边线性图标。
+- **取景器**：顶部一条状态行（EV + 模式）+ 右缘五枚 44dp 快捷键（闪光 / 网格 / 定时 / 画幅 / 水平仪）+ 底部一条主线（AI 一句 → 参数一行 → 14·24·48·72·120·AI 焦段条 → 缩略图·快门·翻转 → 滤镜 / 亮度 / 定时 / 构图 / 更多）。v1 常驻的五格底部标签栏与顶部多行胶囊收掉，其余能力进「更多」下拉。AI 置信度 <60% 自动隐藏。
+- **设置**：纸面底 + 拍摄 / 输出 / 取景 / 关于四组卡片；开关金色、分段深墨、选项走底部面板；v1 的全部设置项保留在「更多 → 高级设置」。新增**水印**（关闭 / 机型签名 / 自定义 ≤20 字）、录像规格与 16:9 / 1:1 / 3:2 画幅裁切。
+- **图库（新）**：AI 精选两卡 + 今天 / 昨天 / 更早日期分组 + 三列 1:1 缩略图 + 照片 / 收藏 tab；点图全屏详情（AI 结论 + 收藏 / 编辑 / 分享 / 删除）；多选动作条 + 删除确认；收藏落库（Room v1 → v2 迁移）。
+- **导航**：取景器为根；缩略图 → 图库，更多 → 调色库 / 现场助手 / 设置，图库详情「编辑」→ 暗房；左上角返回或系统返回回到来处。
+
+设计令牌、清单与本地渲染核对图见 [`docs/v2-design.md`](docs/v2-design.md)。
 
 ---
 
@@ -106,13 +120,14 @@ app/src/main/java/com/ophoto/
 ├── service/
 │   └── MasterOverlayService.kt             # 系统相机上方可拖拽多形态大师参数半透明悬浮窗服务
 └── ui/
-    ├── theme/                              # 暗色光学取景器配色 (#090A0D + 暖金刻度 #E5B869 + 等宽读数)
-    ├── navigation/OphotoAppShell.kt        # 直板机底部栏 / 折叠屏大屏 NavigationRail 自适应外壳
-    ├── camera/                             # 专业取景器、构图/水平仪/直方图叠层与手动控制甲板
+    ├── theme/                              # v2 令牌（OphotoV2.kt）、30 枚线性图标、共用控件
+    ├── navigation/OphotoAppShell.kt        # v2 根导航：取景器 → 图库 / 设置 / 调色库 / 现场助手 / 暗房
+    ├── camera/                             # 取景器 v2（CameraV2Chrome）、构图/水平仪/直方图叠层、水印绘制
+    ├── gallery/                            # 图库 v2：AI 精选、日期分组、多选、全屏详情（新增）
     ├── filter/                             # 大师调色库、安全导入/导出、光学二维码分享与悬浮窗控制台
     ├── assistant/                          # 摄影现场助手（镜头卡/灯位雷达/天文光学计算器/清单话术）
     ├── editor/                             # 无损暗房编辑器（RGB 曲线/8色 HSL/裁剪遮罩/大师相框）
-    └── settings/                           # OPPO 多摄硬件检测报告、拍摄命名模板、功耗与隐私设置
+    └── settings/                           # 设置 v2 纸面页 + 高级设置（v1 全部选项）
 ```
 
 ## 快速构建与安装

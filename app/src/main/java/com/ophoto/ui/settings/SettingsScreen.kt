@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FolderSpecial
@@ -81,8 +83,9 @@ import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsAdvancedScreen(
     container: OphotoContainer,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -104,10 +107,20 @@ fun SettingsScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item {
-            OphotoPageHeader(
-                title = "设置",
-                subtitle = "${hw.displayTitle} · ${hw.maxRefreshRateHz}Hz · 全部数据保存在本机",
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                com.ophoto.ui.theme.OphotoIconButton(
+                    onClick = onBack,
+                    icon = Icons.Rounded.ArrowBack,
+                    contentDescription = "返回设置",
+                    size = 38.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                OphotoPageHeader(
+                    title = "高级设置",
+                    subtitle = "v1 的全部设置项都在这里 · ${hw.displayTitle} · ${hw.maxRefreshRateHz}Hz",
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
         // 交互（Deference）：取景时控件自动隐去，轻触唤回
         item {

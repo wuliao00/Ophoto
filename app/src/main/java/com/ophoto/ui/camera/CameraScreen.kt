@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
@@ -125,6 +126,12 @@ import com.ophoto.ui.theme.MaterialRegular
 import com.ophoto.ui.theme.MaterialThick
 import com.ophoto.ui.theme.MaterialThin
 import com.ophoto.ui.theme.OphotoShape
+import com.ophoto.ui.theme.OphotoV2Icons
+import com.ophoto.ui.theme.OphotoV2Palette
+import com.ophoto.ui.theme.OphotoV2Shape
+import com.ophoto.ui.theme.OphotoV2Type
+import com.ophoto.ui.theme.V2ToastPill
+import com.ophoto.ui.gallery.centerCropRect
 import com.ophoto.ui.theme.pressScale
 import com.ophoto.ui.theme.OphotoCard
 import com.ophoto.ui.theme.OphotoChip
@@ -210,7 +217,10 @@ private enum class ChromeDensity { FULL, COMPACT, HIDDEN }
 @Composable
 fun CameraScreen(
     container: OphotoContainer,
-    onJumpToEditor: () -> Unit,
+    onOpenGallery: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAssistant: () -> Unit,
+    onOpenFilters: () -> Unit,
     modifier: Modifier = Modifier,
     onChromeInteraction: () -> Unit = {},
     onChromeIdle: () -> Unit = {},
@@ -259,6 +269,12 @@ fun CameraScreen(
     var burstCount by remember { mutableIntStateOf(session.burstCount) }
     var bracketMode by remember { mutableStateOf(session.bracketMode) }
     var sheet by remember { mutableStateOf<CameraSheet?>(null) }
+    var aspectRatio by remember { mutableStateOf(ViewfinderAspectRatio.RATIO_4_3) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
+    var v2ToastText by remember { mutableStateOf<String?>(null) }
+    var v2ToastTick by remember { mutableIntStateOf(0) }
+    var recordElapsedSeconds by remember { mutableIntStateOf(0) }
+    var aiFocalActive by remember { mutableStateOf(false) }
 
     var userExposure by remember { mutableStateOf(session.userExposure) }
     var focusConfig by remember { mutableStateOf(session.focusConfig) }
@@ -789,7 +805,7 @@ fun CameraScreen(
             val config = CaptureConfig(
                 mode = captureMode,
                 flashMode = flashSetting,
-                aspectRatio = ViewfinderAspectRatio.RATIO_4_3,
+                aspectRatio = aspectRatio,
                 enableRaw = settings.enableRawWhenSupported,
                 exposure = userExposure,
                 focus = focusConfig,
@@ -835,9 +851,23 @@ fun CameraScreen(
                     modeTag = captureMode.name,
                     filterName = activePreset?.name,
                 ) + if (captured.size > 1) "_${frame.captureIndex + 1}_EV${frame.evCompensation}" else ""
+                val framedBitmap = if (aspectRatio != ViewfinderAspectRatio.RATIO_4_3) {
+                    val cropRect = centerCropRect(finalBitmap.width, finalBitmap.height, aspectRatio.ratioValue)
+                    if (cropRect.width == finalBitmap.width && cropRect.height == finalBitmap.height) {
+                        finalBitmap
+                    } else {
+                        android.graphics.Bitmap.createBitmap(finalBitmap, cropRect.x, cropRect.y, cropRect.width, cropRect.height)
+                    }
+                } else {
+                    finalBitmap
+                }
+                val watermarkedBitmap = WatermarkPainter.draw(
+                    framedBitmap,
+                    WatermarkPainter.textFor(settings.watermarkMode, settings.watermarkText, eqFocal),
+                )
                 val savedUri = MediaStoreSaver.saveBitmapToGallery(
                     context = context,
-                    bitmap = finalBitmap,
+                    bitmap = watermarkedBitmap,
                     fileBaseName = fileBase,
                     format = ExportImageFormat.JPEG,
                     exifMetadata = com.ophoto.engine.metadata.CaptureExifMetadata(
@@ -884,7 +914,9 @@ fun CameraScreen(
                         ),
                     )
                 }
-                if (finalBitmap !== frame.bitmap && !finalBitmap.isRecycled) finalBitmap.recycle()
+                if (watermarkedBitmap !== framedBitmap && watermarkedBitmap !== frame.bitmap && !watermarkedBitmap.isRecycled) watermarkedBitmap.recycle()
+                if (framedBitmap !== frame.bitmap && !framedBitmap.isRecycled) framedBitmap.recycle()
+                if (finalBitmap !== framedBitmap && finalBitmap !== frame.bitmap && !finalBitmap.isRecycled) finalBitmap.recycle()
                 if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
             }
             if (savedCount == 0) {
@@ -939,6 +971,32 @@ fun CameraScreen(
     val isDarkFrame = frameLuma?.isBlack == true && settings.autoBrightnessRescue
     val isDimFrame = frameLuma?.isDim == true
     val showHud = chromeDensity != ChromeDensity.HIDDEN
+
+    fun v2Toast(message: String) {
+        v2ToastText = message
+        v2ToastTick++
+    }
+    LaunchedEffect(v2ToastTick) {
+        if (v2ToastTick > 0) {
+            delay(1700)
+            v2ToastText = null
+        }
+    }
+    LaunchedEffect(isRecordingVideo, recordingState.startedAtMillis) {
+        while (isRecordingVideo) {
+            recordElapsedSeconds = ((System.currentTimeMillis() - recordingState.startedAtMillis) / 1000L).toInt().coerceAtLeast(0)
+            delay(1000)
+        }
+        if (!isRecordingVideo) recordElapsedSeconds = 0
+    }
+    val compositionPlan = remember(settings.compositionAssistMode, settings.compositionGuide, lastAutoScene, poseEstimate) {
+        CompositionAssist.plan(
+            mode = settings.compositionAssistMode,
+            scene = lastAutoScene,
+            subject = poseEstimate,
+            preferredGuide = settings.compositionGuide,
+        )
+    }
 
     // ── 全屏取景画布（内容即界面） ────────────────────────────────────────────
     Box(
@@ -1026,14 +1084,7 @@ fun CameraScreen(
 
             // 监看叠层：只在 FULL 密度下显示，避免遮挡构图
             if (showHud) {
-                val compPlan = remember(settings.compositionAssistMode, settings.compositionGuide, lastAutoScene, poseEstimate) {
-                    CompositionAssist.plan(
-                        mode = settings.compositionAssistMode,
-                        scene = lastAutoScene,
-                        subject = poseEstimate,
-                        preferredGuide = settings.compositionGuide,
-                    )
-                }
+                val compPlan = compositionPlan
                 CompositionOverlayCanvas(
                     guideType = compPlan.guides.firstOrNull() ?: CompositionGuideType.NONE,
                     showLeveler = settings.showLeveler,
@@ -1083,140 +1134,100 @@ fun CameraScreen(
             }
         }
 
-        // ── 顶部：状态胶囊（FULL 显示完整，COMPACT 只留模式与关闭） ─────────────
-        androidx.compose.animation.AnimatedVisibility(
-            visible = chromeDensity == ChromeDensity.FULL,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(160)),
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            Column(
+        // 顶部压暗渐变：让 EV / 模式在亮画面上依然可读（原型 .vf-scrim-top）
+        if (showHud) {
+            Box(
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)),
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // 第一行：EV 读数 ｜ 懒人/专业（绝对居中） ｜ 闪光
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    // 中：懒人 / 专业 —— 首页唯一需要做的选择，放在视线最先落点的位置。
-                    // 绝对居中而不参与两侧排布，窄屏上也不会被挤压变形。
-                    SmartModeSwitch(
-                        mode = smartMode,
-                        onSelect = { selectSmartMode(it); wake() },
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                    // 左：曝光读数（唯一强调色用在可操作处）
-                    HudCapsule(
-                        onClick = {
-                            // 轻点循环 EV：0 → +0.7 → +1.3 → -0.7 → -1.3 → 0
-                            val steps = listOf(0f, 0.7f, 1.3f, -0.7f, -1.3f)
-                            val idx = steps.indexOfFirst { kotlin.math.abs(it - userExposure.evCompensation) < 0.2f }
-                            val next = steps[if (idx < 0) 1 else (idx + 1) % steps.size]
-                            userExposure = userExposure.copy(
-                                manualMode = false, aeLocked = false, evCompensation = next,
-                            )
-                            wake()
-                        },
-                        highlighted = kotlin.math.abs(userExposure.evCompensation) > 0.05f,
-                    ) {
-                        Text(
-                            text = "EV ${"%+.1f".format(effectiveEv)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (kotlin.math.abs(userExposure.evCompensation) > 0.05f) TextOnAccent else TextPrimary,
-                        )
-                    }
+                    .height(180.dp)
+                    .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent))),
+            )
+        }
 
-                        // 右：闪光
-                        HudCapsule(onClick = {
-                            val all = FlashSetting.entries
-                            flashSetting = all[(all.indexOf(flashSetting) + 1) % all.size]
-                            wake()
-                        }, highlighted = flashSetting != FlashSetting.OFF) {
-                            Icon(
-                                Icons.Rounded.WbSunny,
-                                contentDescription = "闪光",
-                                tint = if (flashSetting != FlashSetting.OFF) TextOnAccent else TextPrimary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                }
+        // ── 顶部：EV + 模式一条状态行（v2）────────────────────────────────
+        if (chromeDensity == ChromeDensity.FULL) {
+            CameraV2TopBar(
+                evLabel = if (kotlin.math.abs(effectiveEv) < 0.05f) "0.0" else "%+.1f".format(effectiveEv),
+                evAdjusted = kotlin.math.abs(userExposure.evCompensation) > 0.05f,
+                modeLabel = captureMode.label,
+                onEvClick = {
+                    // 轻点循环 EV：0 → +0.7 → +1.3 → -0.7 → -1.3 → 0
+                    val steps = listOf(0f, 0.7f, 1.3f, -0.7f, -1.3f)
+                    val idx = steps.indexOfFirst { kotlin.math.abs(it - userExposure.evCompensation) < 0.2f }
+                    val next = steps[if (idx < 0) 1 else (idx + 1) % steps.size]
+                    userExposure = userExposure.copy(manualMode = false, aeLocked = false, evCompensation = next)
+                    v2Toast("曝光补偿 " + if (next == 0f) "0.0" else "%+.1f".format(next))
+                    wake()
+                },
+                onModeClick = { sheet = CameraSheet.MODES; wake() },
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+            )
 
-                // 第二行：真实读数 + 现场指导提示
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = buildHealthLine(
-                            streaming = previewStreaming,
-                            resolution = previewResolution,
-                            frameLuma = frameLuma,
-                            zoomLabel = "${formatZoomLabel(zoomRatio)} · ${FocalAdvisor.zoomToMm(zoomRatio)}mm",
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                        maxLines = 1,
+            CameraV2SideKeys(
+                flashOn = flashSetting != FlashSetting.OFF,
+                flashDescription = "闪光灯，当前${flashSetting.label}，点击切换",
+                gridOn = settings.compositionAssistMode != CompositionAssistMode.OFF,
+                timerSeconds = timerSeconds,
+                aspect = aspectRatio,
+                levelOn = settings.showLeveler,
+                onFlash = {
+                    val all = FlashSetting.entries
+                    flashSetting = all[(all.indexOf(flashSetting) + 1) % all.size]
+                    v2Toast(if (flashSetting == FlashSetting.OFF) "闪光灯：关" else "闪光灯：${flashSetting.label}")
+                    wake()
+                },
+                onGrid = {
+                    val nextMode = if (settings.compositionAssistMode == CompositionAssistMode.OFF) CompositionAssistMode.SMART else CompositionAssistMode.OFF
+                    scope.launch { container.preferences.update { it.copy(compositionAssistMode = nextMode) } }
+                    v2Toast(if (nextMode == CompositionAssistMode.OFF) "构图网格：关" else "构图网格：开")
+                    wake()
+                },
+                onTimer = {
+                    timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 }
+                    v2Toast(if (timerSeconds == 0) "定时：关" else "定时：${timerSeconds} 秒")
+                    wake()
+                },
+                onFrame = {
+                    val order = listOf(
+                        ViewfinderAspectRatio.RATIO_4_3,
+                        ViewfinderAspectRatio.RATIO_16_9,
+                        ViewfinderAspectRatio.RATIO_1_1,
+                        ViewfinderAspectRatio.RATIO_3_2,
                     )
-                    Spacer(Modifier.weight(1f))
-                    activeFieldBanner?.let { tip ->
-                        Text(
-                            text = "✦ $tip",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OpticalEmerald,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(OphotoShape.Chip)
-                                .background(Color(0xCC0A1A12))
-                                .clickable { activeFieldBanner = null }
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                    // 拍照 / 人像 / 夜景 / 视频：从第一行下移到这里，让位给模式开关
-                    val compactModes = listOf(
-                        CameraCaptureMode.PHOTO,
-                        CameraCaptureMode.PORTRAIT,
-                        CameraCaptureMode.NIGHT,
-                        CameraCaptureMode.VIDEO,
-                    )
-                    val modesToShow = if (captureMode in compactModes) compactModes else compactModes + captureMode
-                    Row(
-                        modifier = Modifier
-                            .clip(OphotoShape.Chip)
-                            .background(Color(0x66000000))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        modesToShow.forEach { mode ->
-                            val active = captureMode == mode
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) TextOnAccent else TextSecondary,
-                                modifier = Modifier
-                                    .clip(OphotoShape.Chip)
-                                    .background(if (active) BrassGold else Color.Transparent)
-                                    .clickable {
-                                        captureMode = mode
-                                        if (mode == CameraCaptureMode.PRO) sheet = CameraSheet.PRO
-                                        wake()
-                                    }
-                                    .padding(horizontal = 7.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
+                    aspectRatio = order[(order.indexOf(aspectRatio) + 1).mod(order.size)]
+                    v2Toast("画幅：${aspectRatio.label} · 按下快门时居中裁切")
+                    wake()
+                },
+                onLevel = {
+                    val next = !settings.showLeveler
+                    scope.launch { container.preferences.update { it.copy(showLeveler = next) } }
+                    v2Toast(if (next) "水平仪：开" else "水平仪：关")
+                    wake()
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .offset(y = (-24).dp),
+            )
+        }
+
+        if (chromeDensity == ChromeDensity.FULL) {
+            activeFieldBanner?.let { tip ->
+                Text(
+                    text = "✦ $tip",
+                    style = OphotoV2Type.Caption.copy(fontSize = 11.sp),
+                    color = OphotoV2Palette.Ok,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp)
+                        .clip(OphotoV2Shape.Pill)
+                        .background(Color(0xCC0A1A12))
+                        .clickable { activeFieldBanner = null }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
 
@@ -1229,7 +1240,7 @@ fun CameraScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .padding(top = 96.dp)
+                    .padding(top = 64.dp)
                     .clip(OphotoShape.Chip)
                     .background(Color(0xE0241207))
                     .border(0.7.dp, AlertCrimson.copy(alpha = 0.5f), OphotoShape.Chip)
@@ -1247,61 +1258,47 @@ fun CameraScreen(
             }
         }
 
-        // ── REC 指示 ──────────────────────────────────────────────────────────
+        // ── REC 指示：红点 + 已录时长 ────────────────────────────────────────
         if (isRecordingVideo) {
+            val mm = recordElapsedSeconds / 60
+            val ss = recordElapsedSeconds % 60
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(start = 14.dp, top = 96.dp)
-                    .clip(OphotoShape.Chip)
-                    .background(Color(0xCC2A0B0B))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(start = 16.dp, top = 56.dp)
+                    .clip(OphotoV2Shape.Pill)
+                    .background(OphotoV2Palette.Glass)
+                    .border(1.dp, OphotoV2Palette.GlassLine, OphotoV2Shape.Pill)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(AlertCrimson))
+                Box(Modifier.size(7.dp).clip(CircleShape).background(OphotoV2Palette.Danger))
                 Spacer(Modifier.width(6.dp))
-                Text("REC", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                Text(
+                    text = "REC %02d:%02d".format(mm, ss),
+                    style = OphotoV2Type.Mono,
+                    color = Color.White,
+                )
             }
         }
 
-        // ── 底部：主控甲板 ────────────────────────────────────────────────────
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000), Color(0xF2000000))))
-                .navigationBarsPadding()
-                .padding(top = 14.dp, bottom = bottomInset + 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // 测光/直方图：只在 FULL 且需要时出现
-            androidx.compose.animation.AnimatedVisibility(
-                visible = chromeDensity == ChromeDensity.FULL && hasCameraPerm && frameLuma != null,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140)),
+        // ── 底部：AI 一句 · 参数一行 · 焦段条 · 快门行 · 工具行 ─────────────
+        if (showHud) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xB3000000), Color(0xF2000000)),
+                        ),
+                    )
+                    .navigationBarsPadding()
+                    .padding(top = 12.dp, bottom = bottomInset + 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    if (settings.showHistogram && liveHistogram != null) {
-                        LiveHistogramHud(histogram = liveHistogram!!)
-                    } else {
-                        Spacer(Modifier.width(1.dp))
-                    }
-                    frameLuma?.let { luma ->
-                        LumaMeterRow(luma = luma, effectiveEv = effectiveEv)
-                    }
-                }
-            }
-
-            // 变焦：单行胶囊，恒常可见（拍摄核心操作）；纯构图模式下最简
-            if (hasCameraPerm && chromeDensity != ChromeDensity.HIDDEN) {
-                val focalAdvice = remember(lastAutoScene, poseEstimate, lastSceneSignal) {
+                val currentAdvice = remember(lastAutoScene, poseEstimate, lastSceneSignal, zoomRatio) {
                     FocalAdvisor.advise(
                         scene = lastAutoScene ?: SmartScene.STANDARD,
                         signal = lastSceneSignal,
@@ -1310,247 +1307,313 @@ fun CameraScreen(
                         currentZoom = zoomRatio,
                     )
                 }
-                FocalAdvisorRail(
-                    advice = focalAdvice,
-                    currentZoom = zoomRatio,
-                    enabled = settings.aiFocalAdvisorEnabled,
-                    zoomPresets = ZOOM_PRESETS,
-                    onApplyZoom = { setZoom(it) },
-                    onToggleEnabled = { v ->
-                        scope.launch { container.preferences.update { it.copy(aiFocalAdvisorEnabled = v) } }
-                    },
-                )
-                Spacer(Modifier.height(10.dp))
-            }
-
-            // 姿势引导控制条：蒙版打开且工具栏展开时出现，随工具栏一起隐去（Deference）
-            androidx.compose.animation.AnimatedVisibility(
-                visible = poseVisible && chromeDensity == ChromeDensity.FULL,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140)),
-            ) {
-                PoseGuideBar(
-                    pose = poseTemplate,
-                    mirrored = poseMirrored,
-                    onPrevious = {
-                        poseId = PoseGuide.previous(poseId)
-                        container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
-                        wake()
-                    },
-                    onNext = {
-                        poseId = PoseGuide.next(poseId)
-                        container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
-                        wake()
-                    },
-                    onMirror = {
-                        poseMirrored = !poseMirrored
-                        container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
-                        wake()
-                    },
-                    onClose = {
-                        poseVisible = false
-                        poseDismissedByUser = true
-                        wake()
-                    },
-                    modifier = Modifier.padding(bottom = 10.dp),
-                )
-            }
-
-            // 主控行：暗房入口 · 快门 · 镜头/滤镜
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // 左：暗房（最近一张）
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .pressScale()
-                        .clickable { onJumpToEditor() }
-                        .padding(3.dp),
-                ) {
-                    val thumb = lastCapturedThumb
-                    if (thumb != null) {
-                        Image(
-                            bitmap = thumb.asImageBitmap(),
-                            contentDescription = "进入暗房",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(0.7.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x33FFFFFF))
-                                .border(0.7.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(14.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.PhotoLibrary, "进入暗房", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
+                val compositionScore = if (settings.compositionAssistMode == CompositionAssistMode.SMART) {
+                    (compositionPlan.placementScore * 100f).roundToInt()
+                } else {
+                    null
+                }
+                LaunchedEffect(currentAdvice.recommendedMm, zoomRatio, settings.aiFocalAdvisorEnabled) {
+                    if (aiFocalActive && (!settings.aiFocalAdvisorEnabled || currentAdvice.confidence < 0.60f || !currentAdvice.isCloseTo(zoomRatio))) {
+                        aiFocalActive = false
                     }
                 }
+                CameraV2AiLine(
+                    advice = currentAdvice,
+                    adviceEnabled = settings.aiFocalAdvisorEnabled,
+                    compositionScore = compositionScore,
+                    onApply = {
+                        setZoom(currentAdvice.recommendedZoom)
+                        aiFocalActive = true
+                        v2Toast("已采用 AI 建议 · ${currentAdvice.recommendedMm}mm")
+                    },
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
 
-                // 中：快门（唯一实心白，视觉焦点）
-                Box(
+                Text(
+                    text = buildString {
+                        append(formatZoomLabel(zoomRatio))
+                        append(" · ")
+                        append(FocalAdvisor.zoomToMm(zoomRatio))
+                        append("mm")
+                        if (previewResolution.isNotBlank()) {
+                            append(" · ")
+                            append(previewResolution.substringBefore(" · "))
+                        }
+                    },
+                    style = OphotoV2Type.Mono.copy(fontSize = 10.5.sp),
+                    color = OphotoV2Palette.Ink.copy(alpha = 0.68f),
+                    maxLines = 1,
                     modifier = Modifier
-                        .size(78.dp)
-                        .scale(shutterScale)
-                        .clip(CircleShape)
-                        .border(3.dp, Color.White.copy(alpha = 0.9f), CircleShape)
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 4.dp),
+                )
+
+                CameraV2FocalBar(
+                    currentZoom = zoomRatio,
+                    advice = currentAdvice,
+                    adviceEnabled = settings.aiFocalAdvisorEnabled,
+                    zoomPresets = ZOOM_PRESETS,
+                    aiActive = aiFocalActive,
+                    onSelectZoom = {
+                        aiFocalActive = false
+                        setZoom(it)
+                    },
+                    onAiClick = {
+                        if (!settings.aiFocalAdvisorEnabled) {
+                            scope.launch { container.preferences.update { it.copy(aiFocalAdvisorEnabled = true) } }
+                            v2Toast("AI 焦段已开启")
+                        } else if (currentAdvice.confidence >= 0.60f) {
+                            setZoom(currentAdvice.recommendedZoom)
+                            aiFocalActive = true
+                            v2Toast("已采用 AI 建议 · ${currentAdvice.recommendedMm}mm")
+                        } else {
+                            v2Toast("AI 还在观察画面，暂无高把握建议")
+                        }
+                        wake()
+                    },
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                // 姿势引导控制条：蒙版打开且工具栏展开时出现，随工具栏一起隐去
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = poseVisible && chromeDensity == ChromeDensity.FULL,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(if (isRecordingVideo) RoundedCornerShape(12.dp) else CircleShape)
-                            .background(
-                                Brush.verticalGradient(
-                                    when {
-                                        isRecordingVideo -> listOf(Color(0xFFFF7A6B), Color(0xFFD92B2B))
-                                        isCapturingPhoto -> listOf(Color(0xFF9AA0AB), Color(0xFF6E747F))
-                                        else -> listOf(Color.White, Color(0xFFD8D9DE))
-                                    },
-                                ),
-                            )
-                            .semantics {
-                                contentDescription = if (isRecordingVideo) "停止录像" else if (captureMode == CameraCaptureMode.VIDEO) "开始录像" else "拍照"
-                                role = androidx.compose.ui.semantics.Role.Button
-                                if (isRecordingVideo) stateDescription = "正在录像"
-                            }
-                            .clickable(enabled = !isCapturingPhoto) { triggerCapture() },
+                    PoseGuideBar(
+                        pose = poseTemplate,
+                        mirrored = poseMirrored,
+                        onPrevious = {
+                            poseId = PoseGuide.previous(poseId)
+                            container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                            wake()
+                        },
+                        onNext = {
+                            poseId = PoseGuide.next(poseId)
+                            container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                            wake()
+                        },
+                        onMirror = {
+                            poseMirrored = !poseMirrored
+                            container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                            wake()
+                        },
+                        onClose = {
+                            poseVisible = false
+                            poseDismissedByUser = true
+                            wake()
+                        },
+                        modifier = Modifier.padding(bottom = 10.dp),
                     )
                 }
 
-                // 右：镜头切换
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x33FFFFFF))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                        .pressScale()
-                        .clickable {
-                            val lenses = container.hardwareProfile.lenses
-                            activeCameraId = if (lenses.size >= 2) {
-                                val curIdx = lenses.indexOfFirst { it.cameraId == activeCameraId }
-                                lenses[(curIdx + 1) % lenses.size].cameraId
-                            } else {
-                                if (activeCameraId == "0") "1" else "0"
-                            }
-                            wake()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Cameraswitch, "切换镜头", tint = Color.White, modifier = Modifier.size(21.dp))
-                }
-            }
-
-            if (chromeDensity == ChromeDensity.COMPACT) {
-                Text(
-                    text = "轻触画面唤回控件",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .padding(top = 6.dp)
-                        .clickable { wake() },
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // 次要工具行：滤镜 / 亮度 / 定时 / 网格 —— 半透明胶囊，FULL 时出现
-            androidx.compose.animation.AnimatedVisibility(
-                visible = chromeDensity == ChromeDensity.FULL,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140)),
-            ) {
+                // 主控行：图库缩略图 · 快门 · 翻转镜头
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ToolPill(
-                        icon = Icons.Rounded.Tune,
-                        label = activePreset?.name ?: "滤镜",
-                        active = activePreset != null,
-                        onClick = { sheet = CameraSheet.FILTERS; wake() },
-                    )
-                    ToolPill(
-                        icon = Icons.Rounded.Exposure,
-                        label = "亮度",
-                        active = brightnessMode != ViewfinderBrightnessMode.NATURAL,
-                        onClick = { sheet = CameraSheet.BRIGHTNESS; wake() },
-                    )
-                    ToolPill(
-                        icon = Icons.Rounded.Timer,
-                        label = if (timerSeconds == 0) "定时" else "${timerSeconds}s",
-                        active = timerSeconds > 0,
-                        onClick = {
-                            timerSeconds = when (timerSeconds) {
-                                0 -> 3
-                                3 -> 10
-                                else -> 0
-                            }
-                            wake()
-                        },
-                    )
-                    ToolPill(
-                        icon = Icons.Rounded.GridOn,
-                        label = if (settings.compositionAssistMode == CompositionAssistMode.SMART) "智能构图" else settings.compositionGuide.label,
-                        active = settings.compositionAssistMode != CompositionAssistMode.OFF &&
-                            settings.compositionGuide != CompositionGuideType.NONE,
-                        onClick = { sheet = CameraSheet.COMPOSITION; wake() },
-                    )
-                    ToolPill(
-                        icon = Icons.Rounded.Layers,
-                        label = if (settings.referenceOverlayEnabled) "参考中" else "参考图",
-                        active = settings.referenceOverlayEnabled,
-                        onClick = { sheet = CameraSheet.REFERENCE; wake() },
-                    )
-                    if (smartMode == SmartCaptureMode.LAZY && settings.poseGuideEnabled) {
-                        ToolPill(
-                            icon = Icons.Rounded.AccessibilityNew,
-                            label = "姿势",
-                            active = poseVisible,
-                            onClick = {
-                                if (poseVisible) {
-                                    poseVisible = false
-                                    poseDismissedByUser = true
-                                } else {
-                                    // 手动打开：按当前场景推荐，否则用默认站姿
-                                    val scene = lastAutoScene
-                                    if (scene != null && PoseGuide.isPoseFriendly(scene)) {
-                                        poseId = PoseGuide.suggestForScene(scene).first()
-                                    } else {
-                                        poseId = PoseId.STAND_FRONT
-                                    }
-                                    poseVisible = true
-                                    poseDismissedByUser = false
-                                    container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
-                                }
-                                wake()
+                    // 左：图库缩略图（46dp）
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .pressScale()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenGallery() }
+                            .semantics {
+                                contentDescription = "打开图库"
+                                role = androidx.compose.ui.semantics.Role.Button
                             },
+                    ) {
+                        val thumb = lastCapturedThumb
+                        if (thumb != null) {
+                            Image(
+                                bitmap = thumb.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp)),
+                            )
+                        } else {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(OphotoV2Palette.Glass)
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    OphotoV2Icons.Image,
+                                    contentDescription = null,
+                                    tint = OphotoV2Palette.Ink,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // 中：快门（76dp，唯一实心白焦点；录像转红方块）
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .scale(shutterScale)
+                            .clip(CircleShape)
+                            .border(3.dp, if (isRecordingVideo) OphotoV2Palette.Danger else Color.White, CircleShape)
+                            .padding(5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(if (isRecordingVideo) RoundedCornerShape(7.dp) else CircleShape)
+                                .background(
+                                    when {
+                                        isRecordingVideo -> OphotoV2Palette.Danger
+                                        isCapturingPhoto -> Color(0xFFBFC0BA)
+                                        else -> Color.White
+                                    },
+                                )
+                                .semantics {
+                                    contentDescription = if (isRecordingVideo) "停止录像" else if (captureMode == CameraCaptureMode.VIDEO) "开始录像" else "拍照"
+                                    role = androidx.compose.ui.semantics.Role.Button
+                                    if (isRecordingVideo) stateDescription = "正在录像"
+                                }
+                                .clickable(enabled = !isCapturingPhoto) { triggerCapture() },
                         )
                     }
-                    ToolPill(
-                        icon = Icons.Rounded.MoreHoriz,
-                        label = if (bracketMode) "包围" else if (burstCount > 1) "连拍" else "更多",
-                        active = bracketMode || burstCount > 1,
-                        onClick = { sheet = CameraSheet.MORE; wake() },
+
+                    // 右：翻转镜头（46dp 圆）
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(OphotoV2Palette.Glass)
+                            .border(1.dp, OphotoV2Palette.GlassLine, CircleShape)
+                            .pressScale()
+                            .clickable {
+                                val lenses = container.hardwareProfile.lenses
+                                activeCameraId = if (lenses.size >= 2) {
+                                    val curIdx = lenses.indexOfFirst { it.cameraId == activeCameraId }
+                                    lenses[(curIdx + 1) % lenses.size].cameraId
+                                } else {
+                                    if (activeCameraId == "0") "1" else "0"
+                                }
+                                v2Toast(if (activeCameraId == "0") "后置镜头" else "前置镜头")
+                                wake()
+                            }
+                            .semantics {
+                                contentDescription = "翻转镜头"
+                                role = androidx.compose.ui.semantics.Role.Button
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            OphotoV2Icons.Flip,
+                            contentDescription = null,
+                            tint = OphotoV2Palette.Ink,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                }
+
+                if (chromeDensity == ChromeDensity.COMPACT) {
+                    Text(
+                        text = "轻触画面唤回控件",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .clickable { wake() },
                     )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = chromeDensity == ChromeDensity.FULL,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
+                ) {
+                    CameraV2ToolRow(
+                        filterActive = activePreset != null,
+                        brightnessActive = brightnessMode != ViewfinderBrightnessMode.NATURAL,
+                        timerSeconds = timerSeconds,
+                        compositionActive = settings.compositionAssistMode != CompositionAssistMode.OFF,
+                        moreExpanded = moreMenuOpen,
+                        onFilter = { sheet = CameraSheet.FILTERS; wake() },
+                        onBrightness = { sheet = CameraSheet.BRIGHTNESS; wake() },
+                        onTimer = {
+                            timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 }
+                            v2Toast(if (timerSeconds == 0) "定时：关" else "定时：${timerSeconds} 秒")
+                            wake()
+                        },
+                        onComposition = { sheet = CameraSheet.COMPOSITION; wake() },
+                        onMoreExpandedChange = { moreMenuOpen = it },
+                    ) {
+                        CameraV2MenuItem(
+                            label = "参考图叠层",
+                            trailing = if (settings.referenceOverlayEnabled) "开" else "关",
+                        ) {
+                            moreMenuOpen = false
+                            scope.launch {
+                                container.preferences.update { it.copy(referenceOverlayEnabled = !it.referenceOverlayEnabled) }
+                            }
+                            v2Toast(if (!settings.referenceOverlayEnabled) "参考图已开启" else "参考图已关闭")
+                        }
+                        CameraV2MenuItem(
+                            label = "姿势蒙版",
+                            trailing = if (poseVisible) "开" else "关",
+                        ) {
+                            moreMenuOpen = false
+                            if (poseVisible) {
+                                poseVisible = false
+                                poseDismissedByUser = true
+                            } else {
+                                val scene = lastAutoScene
+                                poseId = if (scene != null && PoseGuide.isPoseFriendly(scene)) {
+                                    PoseGuide.suggestForScene(scene).first()
+                                } else {
+                                    PoseId.STAND_FRONT
+                                }
+                                poseVisible = true
+                                poseDismissedByUser = false
+                                container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)
+                            }
+                            wake()
+                        }
+                        CameraV2MenuItem(label = "专业参数", arrow = true) {
+                            moreMenuOpen = false
+                            sheet = CameraSheet.PRO
+                        }
+                        CameraV2MenuItem(label = "连拍 / 包围", arrow = true) {
+                            moreMenuOpen = false
+                            sheet = CameraSheet.MORE
+                        }
+                        CameraV2MenuDivider()
+                        CameraV2MenuItem(label = "调色库", arrow = true) {
+                            moreMenuOpen = false
+                            onOpenFilters()
+                        }
+                        CameraV2MenuItem(label = "现场助手", arrow = true) {
+                            moreMenuOpen = false
+                            onOpenAssistant()
+                        }
+                        CameraV2MenuItem(label = "设置", arrow = true) {
+                            moreMenuOpen = false
+                            onOpenSettings()
+                        }
+                    }
                 }
             }
         }
+
+        V2ToastPill(text = v2ToastText, bottomPad = bottomInset + 140.dp)
 
         // ── 底部抽屉（Depth：从底部延伸出来的材质面板） ─────────────────────────
         CameraSheetHost(
@@ -1644,15 +1707,24 @@ fun CameraScreen(
                         onMirroredChange = { v -> scope.launch { container.preferences.update { it.copy(referenceMirrored = v) } } },
                         onApplySuggestedFocal = { mm -> setZoom(FocalAdvisor.snapToDevice(mm, ZOOM_PRESETS)) },
                     )
+                    CameraSheet.MODES -> CameraV2ModeSheetContent(
+                        captureMode = captureMode,
+                        onSelectMode = { mode ->
+                            captureMode = mode
+                            sheet = null
+                            wake()
+                            v2Toast("已切换到 ${mode.label} 模式")
+                        },
+                        smartMode = smartMode,
+                        onSelectSmartMode = { next ->
+                            selectSmartMode(next)
+                            v2Toast(if (next == SmartCaptureMode.LAZY) "懒人模式：自动出片" else "专业模式：参数优先")
+                        },
+                    )
                     CameraSheet.COMPOSITION -> CompositionSheetContent(
                         assistMode = settings.compositionAssistMode,
                         guideType = settings.compositionGuide,
-                        plan = CompositionAssist.plan(
-                            mode = settings.compositionAssistMode,
-                            scene = lastAutoScene,
-                            subject = poseEstimate,
-                            preferredGuide = settings.compositionGuide,
-                        ),
+                        plan = compositionPlan,
                         sceneLabel = lastAutoScene?.label,
                         onModeChange = { m -> scope.launch { container.preferences.update { it.copy(compositionAssistMode = m) } } },
                         onGuideChange = { g ->
@@ -1670,7 +1742,7 @@ fun CameraScreen(
     }
 }
 
-private enum class CameraSheet { FILTERS, BRIGHTNESS, MORE, PRO, REFERENCE, COMPOSITION }
+private enum class CameraSheet { FILTERS, BRIGHTNESS, MORE, PRO, REFERENCE, COMPOSITION, MODES }
 
 /* ── 小组件 ─────────────────────────────────────────────────────────────── */
 

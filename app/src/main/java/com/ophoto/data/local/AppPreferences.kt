@@ -68,6 +68,13 @@ enum class SmartCaptureMode(val label: String, val hint: String) {
     PRO("专业", "自动调参 · 手动定色"),
 }
 
+/** v2 拍摄水印：右下角一行小字，关闭时完全不动成片。 */
+enum class WatermarkMode(val label: String, val hint: String) {
+    OFF("关闭", "不加任何标记"),
+    MODEL("机型签名", "右下角 OPHOTO · 焦段"),
+    CUSTOM("自定义文字", "一行小字，最长 20 字"),
+}
+
 data class UserSettings(
     val shutterSound: Boolean = true,
     val compositionGuide: CompositionGuideType = CompositionGuideType.RULE_OF_THIRDS,
@@ -149,6 +156,11 @@ data class UserSettings(
     val referenceOpacity: Float = 0.45f,
     /** 参考图是否水平镜像（自拍/反光板场景对位用）。 */
     val referenceMirrored: Boolean = false,
+
+    // ── v2 输出水印 ─────────────────────────────────────────────
+    /** 成片右下角水印：关闭 / 机型签名 / 自定义文字。 */
+    val watermarkMode: WatermarkMode = WatermarkMode.OFF,
+    val watermarkText: String = "",
 )
 
 class AppPreferences(private val context: Context) {
@@ -206,6 +218,8 @@ class AppPreferences(private val context: Context) {
         val REFERENCE_USER_URI = stringPreferencesKey("reference_user_uri")
         val REFERENCE_OPACITY = floatPreferencesKey("reference_opacity")
         val REFERENCE_MIRRORED = booleanPreferencesKey("reference_mirrored")
+        val WATERMARK_MODE = stringPreferencesKey("watermark_mode")
+        val WATERMARK_TEXT = stringPreferencesKey("watermark_text")
     }
 
     /** 唯一的「DataStore → UserSettings」映射，读写共用，避免两处手写漂移。 */
@@ -224,6 +238,8 @@ class AppPreferences(private val context: Context) {
             raw?.let { runCatching { SmartCaptureMode.valueOf(it) }.getOrNull() } ?: SmartCaptureMode.LAZY
         fun assist(raw: String?) =
             raw?.let { runCatching { CompositionAssistMode.valueOf(it) }.getOrNull() } ?: CompositionAssistMode.SMART
+        fun watermark(raw: String?) =
+            raw?.let { runCatching { WatermarkMode.valueOf(it) }.getOrNull() } ?: WatermarkMode.OFF
         return UserSettings(
             shutterSound = this[Keys.SHUTTER_SOUND] ?: true,
             compositionGuide = enum(this[Keys.COMPOSITION_GUIDE], CompositionGuideType.RULE_OF_THIRDS),
@@ -274,6 +290,8 @@ class AppPreferences(private val context: Context) {
             referenceUserUri = this[Keys.REFERENCE_USER_URI] ?: "",
             referenceOpacity = (this[Keys.REFERENCE_OPACITY] ?: 0.45f).coerceIn(0.1f, 0.9f),
             referenceMirrored = this[Keys.REFERENCE_MIRRORED] ?: false,
+            watermarkMode = watermark(this[Keys.WATERMARK_MODE]),
+            watermarkText = this[Keys.WATERMARK_TEXT] ?: "",
         )
     }
 
@@ -335,6 +353,8 @@ class AppPreferences(private val context: Context) {
             pref[Keys.REFERENCE_USER_URI] = next.referenceUserUri
             pref[Keys.REFERENCE_OPACITY] = next.referenceOpacity.coerceIn(0.1f, 0.9f)
             pref[Keys.REFERENCE_MIRRORED] = next.referenceMirrored
+            pref[Keys.WATERMARK_MODE] = next.watermarkMode.name
+            pref[Keys.WATERMARK_TEXT] = next.watermarkText.take(20)
         }
     }
 

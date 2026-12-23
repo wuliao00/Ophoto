@@ -78,6 +78,8 @@ import com.ophoto.ui.theme.ObsidianBg
 import com.ophoto.ui.theme.OpticalEmerald
 import com.ophoto.ui.theme.OphotoChip
 import com.ophoto.ui.theme.OphotoPageHeader
+import com.ophoto.ui.theme.OphotoV2Icons
+import com.ophoto.ui.theme.V2CircleIconButton
 import com.ophoto.ui.theme.ShutterOrange
 import com.ophoto.ui.theme.TextPrimary
 import com.ophoto.ui.theme.TextSecondary
@@ -109,6 +111,7 @@ fun AssistantScreen(
     container: OphotoContainer,
     isExpandedDualPane: Boolean,
     onApplyToCamera: () -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var activeSection by remember { mutableStateOf(AssistantSubSection.SHOT_CARDS) }
@@ -122,10 +125,20 @@ fun AssistantScreen(
             .background(ObsidianBg)
             .padding(horizontal = 16.dp),
     ) {
-        OphotoPageHeader(
-            title = "现场助手",
-            subtitle = "${com.ophoto.data.repository.FieldAssistantCatalog.SHOT_CARDS.size} 张灵感卡 · ${com.ophoto.data.repository.FieldAssistantCatalog.LIGHTING_GUIDES.size} 种布光 · 离线可用",
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            V2CircleIconButton(
+                icon = OphotoV2Icons.ChevronLeft,
+                contentDescription = "返回取景器",
+                onClick = onBack,
+                size = 40.dp,
+            )
+            Spacer(Modifier.width(2.dp))
+            OphotoPageHeader(
+                title = "现场助手",
+                subtitle = "${com.ophoto.data.repository.FieldAssistantCatalog.SHOT_CARDS.size} 张灵感卡 · ${com.ophoto.data.repository.FieldAssistantCatalog.LIGHTING_GUIDES.size} 种布光 · 离线可用",
+                modifier = Modifier.weight(1f),
+            )
+        }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(AssistantSubSection.entries) { sec ->

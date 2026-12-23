@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoFixHigh
 
@@ -182,6 +183,7 @@ private enum class CurveChannel(val label: String) {
 @Composable
 fun GalleryEditorScreen(
     container: OphotoContainer,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -617,12 +619,19 @@ fun GalleryEditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OphotoIconButton(
+                    onClick = onBack,
+                    icon = Icons.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    size = 38.dp,
+                )
+                Spacer(Modifier.width(6.dp))
+                OphotoIconButton(
                     onClick = { launchSinglePicker() },
                     icon = Icons.Rounded.AddPhotoAlternate,
                     contentDescription = "从相册导入照片",
                     size = 38.dp,
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         recipe.preset?.name ?: "原片",
@@ -714,8 +723,8 @@ fun GalleryEditorScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                // 全局标签栏高度：工具条与胶囊浮在标签栏之上
-                .padding(bottom = 66.dp),
+                // v2：不再有常驻底部标签栏
+                .padding(bottom = 0.dp),
         ) {
             // 检查器面板：从工具条向上延伸（Depth）
             androidx.compose.animation.AnimatedVisibility(

@@ -118,6 +118,8 @@ import com.ophoto.ui.theme.MaterialThin
 import com.ophoto.ui.theme.OphotoChip
 import com.ophoto.ui.theme.OphotoPageHeader
 import com.ophoto.ui.theme.OphotoShape
+import com.ophoto.ui.theme.OphotoV2Icons
+import com.ophoto.ui.theme.V2CircleIconButton
 import com.ophoto.ui.theme.TextOnAccent
 import com.ophoto.ui.theme.pressScale
 
@@ -292,6 +294,7 @@ fun MasterPresetCard(
 fun FilterLibraryScreen(
     container: OphotoContainer,
     onApplyAndOpenCamera: (String) -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -357,10 +360,20 @@ fun FilterLibraryScreen(
     ) {
         // 固定头部：标题 + 搜索 + 分类。用留白分组，不再有渐变页头与三枚统计格。
         Column(Modifier.padding(horizontal = 16.dp)) {
-            OphotoPageHeader(
-                title = "调色库",
-                subtitle = "${allPresets.size} 款预设 · 收藏 ${allPresets.count { it.isFavorite }} · 点缩略图即可用于拍摄",
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                V2CircleIconButton(
+                    icon = OphotoV2Icons.ChevronLeft,
+                    contentDescription = "返回取景器",
+                    onClick = onBack,
+                    size = 40.dp,
+                )
+                Spacer(Modifier.width(2.dp))
+                OphotoPageHeader(
+                    title = "调色库",
+                    subtitle = "${allPresets.size} 款预设 · 收藏 ${allPresets.count { it.isFavorite }} · 点缩略图即可用于拍摄",
+                    modifier = Modifier.weight(1f),
+                )
+            }
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },

@@ -20,3 +20,6 @@ captures/
 Thumbs.db
 *~
 *.swp
+
+# Kotlin build session artifacts
+.kotlin/

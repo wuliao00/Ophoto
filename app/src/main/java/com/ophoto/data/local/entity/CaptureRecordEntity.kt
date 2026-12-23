@@ -54,4 +54,8 @@ data class CaptureRecordEntity(
 
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
+
+    /** 图库收藏；v2 新增，旧库升级后默认未收藏。 */
+    @ColumnInfo(name = "is_favorite", defaultValue = "0")
+    val isFavorite: Boolean = false,
 )

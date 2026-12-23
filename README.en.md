@@ -5,9 +5,21 @@
 [![Platform](https://img.shields.io/badge/Android-API%2026--35%20(ColorOS%20%2F%20OxygenOS)-10B981)](https://developer.android.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 Direct Signed APK Download**: [**Ophoto v1.9.0 Steady Frame & Trusted Craft (`Ophoto-v1.9.0-release.apk`)**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> **📥 Direct Signed APK Download**: [**Ophoto v2.0.0 Quiet Vision**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 **Ophoto** (`com.ophoto`) is a clean-room open-source professional photography application tailored for **OPPO, OnePlus, and realme smartphones** (ColorOS / OxygenOS / realme UI) while remaining 100% compatible with standard Android 8.0+ devices.
+
+## v2.0.0 · Quiet Vision design refresh
+
+A token-driven redesign following the Ophoto v2 interactive prototype. Dark is for looking (viewfinder, gallery); paper is for reading (settings). Three hard rules: one solid gold action per screen, at most two floating info lines, every touch target ≥44dp.
+
+- **Design system**: dark/paper palettes (`#0C0C0D` viewfinder, `#F4F1E9` warm ink, `#F4CE84` gold, `#F2EFE7` paper), a six-step type ladder (44 / 28 / 20 / 15 / 12 / 11), 30 hand-drawn 24-grid line icons.
+- **Viewfinder**: one top status line (EV + mode), five 44dp right-edge keys (flash / grid / timer / frame / level), one bottom line (AI advice → meta → 14·24·48·72·120·AI focal bar → thumb · 76dp shutter · flip → filter / brightness / timer / composition / more). The persistent five-tab dock and stacked top capsules are gone; everything else lives in "More". AI advice hides itself below 60% confidence.
+- **Settings (paper)**: four groups — shooting / output / viewfinder / about; gold switches, ink segmented control, bottom sheets for quality & watermark; every v1 setting is kept under "Advanced". Adds watermark (model signature / custom ≤20 chars), video quality and 16:9 / 1:1 / 3:2 center-crop aspect.
+- **Gallery (new)**: two AI-picked cards, date-grouped 3-column grid, photos/favourites tabs, full-screen detail (AI line + favourite / edit / share / delete), multi-select action bar with delete confirmation. Favourites persist through a Room v1 → v2 migration.
+- **Navigation**: the viewfinder is the root; gallery / settings / filters / field assistant / darkroom are reached from it and return with the back arrow or system back.
+
+See [`docs/v2-design.md`](docs/v2-design.md) for tokens, wiring and the 390×844 local render checks.
 
 ## Key Capabilities
 

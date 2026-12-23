@@ -53,6 +53,9 @@ interface CaptureRecordDao {
     @Query("DELETE FROM capture_record WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("UPDATE capture_record SET is_favorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean)
+
     @Query("DELETE FROM capture_record")
     suspend fun clearAll()
 }

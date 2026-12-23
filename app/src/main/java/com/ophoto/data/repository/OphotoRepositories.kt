@@ -162,6 +162,14 @@ class MediaRepository(
         return captureRecordDao.insert(record)
     }
 
+    suspend fun setCaptureFavorite(id: Long, favorite: Boolean) {
+        captureRecordDao.setFavorite(id, favorite)
+    }
+
+    suspend fun deleteCapture(id: Long) {
+        captureRecordDao.deleteById(id)
+    }
+
     suspend fun recordEditStep(step: EditHistoryEntity): Long {
         return editHistoryDao.insert(step)
     }

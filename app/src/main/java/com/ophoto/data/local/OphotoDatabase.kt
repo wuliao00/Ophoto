@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ophoto.data.local.dao.CaptureRecordDao
 import com.ophoto.data.local.dao.EditHistoryDao
 import com.ophoto.data.local.dao.FieldProgressDao
@@ -20,7 +22,7 @@ import com.ophoto.data.local.entity.FilterEntity
         EditHistoryEntity::class,
         FieldProgressEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class OphotoDatabase : RoomDatabase() {
@@ -39,7 +41,19 @@ abstract class OphotoDatabase : RoomDatabase() {
                     context.applicationContext,
                     OphotoDatabase::class.java,
                     "ophoto.db",
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
+            }
+        }
+
+        /** v2：capture_record 新增 is_favorite（图库收藏），旧行默认 false。 */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE capture_record ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0",
+                )
             }
         }
     }
