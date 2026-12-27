@@ -6,7 +6,7 @@
 [![Stack](https://img.shields.io/badge/Kotlin%202.0-Compose%20%2B%20Camera2%20%2B%20OpenGL%20ES%203.0-E5B869)](app/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v2.0.0 Quiet Vision 正式签名版**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
+> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v2.1.0 Steady Pose 正式签名版**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
 > **英文文档 / English README**: [README.en.md](README.en.md) · **架构与安全规范**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **浏览器实时光学预览台**: [`docs/web-studio/index.html`](docs/web-studio/index.html)
 
 **Ophoto**（包名：`com.ophoto`）是一款专为 **OPPO / OnePlus（一加）/ realme 真我（ColorOS 13–17 / OxygenOS / realme UI）** 深度打磨、同时完整兼容主流 Android 8.0+（API 26–35）机型的**专业光学相机、实时 3D LUT 胶片调色、系统大师模式悬浮窗与摄影现场助手一体化应用**。
@@ -24,6 +24,17 @@
 - **导航**：取景器为根；缩略图 → 图库，更多 → 调色库 / 现场助手 / 设置，图库详情「编辑」→ 暗房；左上角返回或系统返回回到来处。
 
 设计令牌、清单与本地渲染核对图见 [`docs/v2-design.md`](docs/v2-design.md)。
+
+---
+
+## v2.1.0 姿态模型升级 · Steady Pose
+
+- **lite → heavy**：`pose_landmarker_heavy.task`（Google MediaPipe Pose Landmarker Heavy，float16，30,664,242 字节，SHA-256 `64437af8…bc7b`，Apache-2.0）替换 lite（5,777,746 字节）。同一 `PoseLandmarker` API、同一套 33 点索引，肩宽 / 肩倾斜 / 主体中心 / 身高占比汇总逻辑零改动。
+- **为什么换**：官方 lite 的适用边界是单人 / ≤4m / 头部可见；远景人物、半身特写、夜景、多人同框大部分超出该分布。heavy 是同一 BlazePose 家族里容量最大的一档（RTMPose / ncnn 换家族方案待 PC 对比后再议）。
+- **GPU 优先，CPU 兜底**：先请求 GPU delegate，设备拒绝自动退回 CPU；`delegateName` 记录实际生效的委托。
+- **1€ 滤波**：新增 `PoseSmoother` 对 SubjectSummary 的 7 个连续量逐通道自适应低通——静止时压住 ±2% 的检测抖动，大幅移动时立刻跟上；置信度保持原值，不改变门槛判定。切换懒人 / 专业时清零。
+- **PC 冒烟对比**（[`docs/pose-model-eval.md`](docs/pose-model-eval.md)）：19 张 demo 图上过门槛 lite 5 → heavy 7 → RTMPose-m 11；远景 / 街区多人图 MediaPipe 家族漏检而 RTMPose-m 有 0.73–0.88，初步支持下一轮换家族。
+- APK 约 +25MB；本轮未做真机检出率量化，提升以装机实测为准。
 
 ---
 
@@ -92,7 +103,7 @@
 - **参考图叠层**：取景中央按 2.39:1 / 16:9 / 3:2 / 4:3 / 1:1 / 4:5 画幅叠入参考照片（透明度 10–90%、可镜像），金色虚线框 + 四角标对位；内置 21 张参考图（构建期由母版照片生成 150 个高清多画幅版本，约 170MiB 只进 APK 不进仓库），也可从相册选任意照片（端侧解码、不上传）；每张参考图带构图要点与推荐焦段，一键切到对应焦距再对位。
 - **AI 焦段顾问**：`FocalAdvisor` 纯逻辑引擎融合场景信号、主体距离（端侧姿态模型肩宽推断）与设备真实变焦档位（对数吸附），在取景底部给出带置信度与理由的等效焦距建议（如「85mm · 人像压缩感 · 82%」），点按即应用；近距离拍人像自动退焦并提示后退，夜景绝不推长焦。
 - **智能构图辅助**：关闭 / 单网格 / 全网格 / 智能构图四模式；智能模式按场景自动选网格，并以姿态模型的主体位置给出最近三分点（呼吸金圈 + 虚线引导 + 人话提示 + 落位评分）。
-- **端侧模型**：MediaPipe Pose Landmarker Lite 内置 `assets/ai/pose_landmarker_lite.task`（Apache-2.0），离线推理主体中心/头/肩宽/身高/肩倾斜；检测不到主体时自动退回纯场景信号。叠加 4 个 ABI 原生库与高清参考图库后 Release APK 超过 200MB。
+- **端侧模型**：MediaPipe Pose Landmarker（v2.1.0 起为 Heavy，`assets/ai/pose_landmarker_heavy.task`，Apache-2.0），离线推理主体中心/头/肩宽/身高/肩倾斜；检测不到主体时自动退回纯场景信号。叠加 4 个 ABI 原生库与高清参考图库后 Release APK 超过 200MB。
 
 
 ## 分层工程目录结构

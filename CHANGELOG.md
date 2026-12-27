@@ -2,6 +2,17 @@
 
 All notable changes to **Ophoto (`com.ophoto`)** will be documented in this file.
 
+## [v2.1.0] - 2026-12-27 — *Steady Pose · Heavy 姿态模型 + 1€ 滤波*
+
+### 端侧姿态模型：lite → heavy
+- 用 `app/src/main/assets/ai/pose_landmarker_heavy.task`（Google MediaPipe Pose Landmarker Heavy，float16，30,664,242 字节，SHA-256 `64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b`，Apache-2.0）替换 `pose_landmarker_lite.task`（5,777,746 字节）。
+- 官方 lite 的适用边界是单人 / 距离 ≤4m / 头部可见；本 App 的远景人物、半身特写、夜景、多人同框大部分超出该分布。heavy 是同一 BlazePose 家族里容量最大的一档，`PoseLandmarker` API 与 33 点索引不变 —— 肩宽 / 肩倾斜 / 主体中心 / 身高占比的汇总逻辑零改动。
+- 加载顺序：先 GPU delegate，设备拒绝则自动退回 CPU；若 GPU 初始化成功但首帧推理异常，也会切到 CPU 再试一次。`delegateName` 记录实际生效的委托，初始化结果写进安全日志。
+- 新增 `PoseSmoother`（1€ / One Euro 滤波）：对 SubjectSummary 的 7 个连续量（centerX/Y、headX/Y、肩宽、身高占比、肩倾角）逐通道自适应低通，静止时压住 ±2% 的检测抖动，大幅移动时立刻跟上；置信度保持原值，不改变门槛判定。切换懒人 / 专业时清零。
+- 新增测试：OneEuro 恒值不漂移、抖动被压低、快速移动跟上、reset / 时间倒退 / NaN 安全、范围夹紧 6 项；`PoseModelAssetTest` 校验包内 heavy 资产的字节与 SHA-256、确认 lite 已移除。
+- **PC 冒烟对比**（`docs/pose-model-eval.md`）：同一组 19 张 demo 图上过门槛数 lite 5 → heavy 7 → RTMPose-m (balanced) 11（MediaPipe 用 鼻+双肩 visibility ≥ 0.3；RTMPose 用 17 点均值 ≥ 0.4）。远景 / 街区多人图 MediaPipe 家族全部漏检，而 RTMPose-m 有 0.73–0.88 —— 初步支持下一轮做 RTMPose 换家族集成（本轮只换 heavy，未接 ncnn / ONNX）。
+- APK 因模型升级增加约 25MB；本轮未做 RTMPose / ncnn 换家族集成，也未在真机量化检出率，模型提升以装机实测为准。
+
 ## [v2.0.0] - 2026-12-23 — *Quiet Vision · v2 设计系统重做*
 
 按《Ophoto v2 交互原型（优化版）》落地的设计系统与三个主页面（取景器 / 设置 / 图库）。

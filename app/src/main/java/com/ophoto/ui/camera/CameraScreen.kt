@@ -178,6 +178,7 @@ import com.ophoto.engine.composition.CompositionAssist
 import com.ophoto.engine.composition.CompositionAssistMode
 import com.ophoto.engine.focal.FocalAdvisor
 import com.ophoto.engine.pose.PoseLandmarkerEstimator
+import com.ophoto.engine.pose.PoseSmoother
 import com.ophoto.engine.scene.SubjectSummary
 
 private enum class ProDialTab(val label: String) {
@@ -500,6 +501,7 @@ fun CameraScreen(
     var poseEstimate by remember { mutableStateOf<SubjectSummary?>(null) }
     var lastSceneSignal by remember { mutableStateOf<SceneSignal?>(null) }
     var poseEstimator by remember { mutableStateOf<PoseLandmarkerEstimator?>(null) }
+    val poseSmoother = remember { PoseSmoother() }
     var referenceAspect by remember { mutableStateOf(ReferenceAspect.PHOTO) }
     DisposableEffect(Unit) {
         onDispose { runCatching { poseEstimator?.close() } }
@@ -594,7 +596,13 @@ fun CameraScreen(
                             est.estimate(scaled)
                         }.getOrNull()
                     }
-                    poseEstimate = subject
+                    if (subject == null) {
+                        poseSmoother.reset()
+                        poseEstimate = null
+                    } else {
+                        // 1€ 滤波：压住静止时的关键点抖动，移动时自动放开
+                        poseEstimate = poseSmoother.filter(subject, android.os.SystemClock.elapsedRealtime() / 1000f)
+                    }
                 }
                 val decision = withContext(Dispatchers.Default) {
                     val frame = grabSceneFrame() ?: return@withContext null
@@ -643,6 +651,7 @@ fun CameraScreen(
         if (previous == null) return@LaunchedEffect
         sceneStabilizer.reset()
         lastAutoScene = null
+        poseSmoother.reset()
         proAutoExposureYielded = false
         lazyAutoFilterYielded = false
         when (smartMode) {

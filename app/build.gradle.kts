@@ -104,8 +104,8 @@ android {
         applicationId = "com.ophoto"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.0.0"
+        versionCode = 24
+        versionName = "2.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -194,7 +194,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     implementation(libs.play.services.location)
     implementation(libs.zxing.core)
-    // 端侧姿态模型运行时（模型文件 assets/ai/pose_landmarker_lite.task，Apache-2.0）
+    // 端侧姿态模型运行时（模型文件 assets/ai/pose_landmarker_heavy.task，Apache-2.0）
     implementation(libs.androidx.mediapipe.tasks.vision)
     implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")

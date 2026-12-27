@@ -1,4 +1,9 @@
-pose_landmarker_lite.task — Google MediaPipe Pose Landmarker (Lite, float16)
-Source: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
-Bytes: 5,777,746  SHA-256: 59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a
+pose_landmarker_heavy.task — Google MediaPipe Pose Landmarker (Heavy, float16)
+Source: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task
+Bytes: 30,664,242  SHA-256: 64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b
 License: Apache-2.0 (Google LLC, mediapipe). Bundled unmodified; runs fully on-device, no network.
+
+Since v2.1.0 this replaces pose_landmarker_lite.task (5,777,746 B, SHA-256 59929e1d…74a).
+Same PoseLandmarker API and the same 33 BlazePose landmarks (shoulder 11/12, hip 23/24,
+ankle 27/28, heel 29/30); only the model capacity changed. On load the app asks for the
+GPU delegate first and falls back to CPU if the device rejects it.

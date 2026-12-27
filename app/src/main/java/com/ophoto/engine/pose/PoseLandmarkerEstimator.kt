@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.ophoto.engine.scene.SubjectSummary
@@ -11,10 +12,12 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
- * 端侧姿态模型适配器 · MediaPipe Tasks Vision Pose Landmarker（Lite）
+ * 端侧姿态模型适配器 · MediaPipe Tasks Vision Pose Landmarker（Heavy）
  *
- * 模型文件 `assets/ai/pose_landmarker_lite.task`（Google 官方 BlazePose GHUM
- * float16 捆绑包，5,777,746 字节，Apache-2.0，见同目录 MODEL_NOTICE.txt），
+ * 模型文件 `assets/ai/pose_landmarker_heavy.task`（Google 官方 BlazePose GHUM
+ * float16 捆绑包，30,664,242 字节，Apache-2.0，见同目录 MODEL_NOTICE.txt）。
+ * v2.1.0 由 lite 升级到 heavy：同一个 PoseLandmarker API、同一套 33 点索引，
+ * 上层汇总逻辑零改动。首次优先请求 GPU delegate，拒绝该委托的设备自动退回 CPU。
  * 完全离线运行：不联网、不上传任何画面。
  *
  * 职责边界：只把一帧 Bitmap 变成 [SubjectSummary]（主体中心/头/肩宽/身高占比），
@@ -25,27 +28,42 @@ import kotlin.math.hypot
  */
 class PoseLandmarkerEstimator(context: Context) {
 
+    private val appContext: Context = context.applicationContext
     private var landmarker: PoseLandmarker? = null
     private var lastTimestampMs: Long = 0L
 
+    /** 实际加载成功的委托：GPU / CPU / none（没加载出模型）。 */
+    @Volatile
+    var delegateName: String = "none"
+        private set
+
     init {
-        landmarker = runCatching {
-            val baseOptions = BaseOptions.builder()
-                .setModelAssetPath(MODEL_ASSET_PATH)
-                .build()
-            val options = PoseLandmarker.PoseLandmarkerOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.VIDEO)
-                .setNumPoses(1)
-                .setMinPoseDetectionConfidence(0.4f)
-                .setMinPosePresenceConfidence(0.4f)
-                .setMinTrackingConfidence(0.4f)
-                .build()
-            PoseLandmarker.createFromOptions(context.applicationContext, options)
-        }.onFailure {
-            com.ophoto.core.log.SafeLogger.warn("PoseEstimator", "model init failed: ${it.javaClass.simpleName}")
-        }.getOrNull()
+        landmarker = createLandmarker(appContext, Delegate.GPU)?.also { delegateName = "GPU" }
+            ?: createLandmarker(appContext, Delegate.CPU)?.also { delegateName = "CPU" }
+        if (landmarker == null) {
+            com.ophoto.core.log.SafeLogger.warn("PoseEstimator", "model init failed (GPU+CPU)")
+        } else {
+            com.ophoto.core.log.SafeLogger.info("PoseEstimator", "pose $MODEL_ASSET_PATH ready · delegate=$delegateName")
+        }
     }
+
+    private fun createLandmarker(context: Context, delegate: Delegate): PoseLandmarker? = runCatching {
+        val baseOptions = BaseOptions.builder()
+            .setModelAssetPath(MODEL_ASSET_PATH)
+            .setDelegate(delegate)
+            .build()
+        val options = PoseLandmarker.PoseLandmarkerOptions.builder()
+            .setBaseOptions(baseOptions)
+            .setRunningMode(RunningMode.VIDEO)
+            .setNumPoses(1)
+            .setMinPoseDetectionConfidence(0.4f)
+            .setMinPosePresenceConfidence(0.4f)
+            .setMinTrackingConfidence(0.4f)
+            .build()
+        PoseLandmarker.createFromOptions(context, options)
+    }.onFailure {
+        com.ophoto.core.log.SafeLogger.warn("PoseEstimator", "init ${delegate.name} failed: ${it.javaClass.simpleName}")
+    }.getOrNull()
 
     /** 模型是否成功加载。 */
     val isReady: Boolean get() = landmarker != null
@@ -58,7 +76,7 @@ class PoseLandmarkerEstimator(context: Context) {
     @Synchronized
     fun estimate(bitmap: Bitmap): SubjectSummary? {
         val detector = landmarker ?: return null
-        return runCatching {
+        val outcome = runCatching {
             val image = BitmapImageBuilder(bitmap).build()
             val nowMs = System.nanoTime() / 1_000_000L
             val timestampMs = if (nowMs > lastTimestampMs) nowMs else lastTimestampMs + 1
@@ -67,18 +85,35 @@ class PoseLandmarkerEstimator(context: Context) {
             val landmarks = result.landmarks().firstOrNull() ?: return null
             if (landmarks.size < 33) return null
             summarize(landmarks)
-        }.onFailure {
-            com.ophoto.core.log.SafeLogger.warn("PoseEstimator", "infer failed: ${it.javaClass.simpleName}")
-        }.getOrNull()
+        }
+        outcome.exceptionOrNull()?.let { error ->
+            com.ophoto.core.log.SafeLogger.warn("PoseEstimator", "infer failed: ${error.javaClass.simpleName}")
+            if (delegateName == "GPU") {
+                // 初始化成功但首帧推理失败（委托不支持该图流）：退出 GPU，改用 CPU 再试一次。
+                com.ophoto.core.log.SafeLogger.warn("PoseEstimator", "GPU infer failed → falling back to CPU")
+                switchToCpu()
+                return estimate(bitmap)
+            }
+            return null
+        }
+        return outcome.getOrNull()
+    }
+
+    private fun switchToCpu() {
+        runCatching { landmarker?.close() }
+        landmarker = null
+        delegateName = "none"
+        landmarker = createLandmarker(appContext, Delegate.CPU)?.also { delegateName = "CPU" }
     }
 
     fun close() {
         runCatching { landmarker?.close() }
         landmarker = null
+        delegateName = "none"
     }
 
     companion object {
-        const val MODEL_ASSET_PATH = "ai/pose_landmarker_lite.task"
+        const val MODEL_ASSET_PATH = "ai/pose_landmarker_heavy.task"
 
         // BlazePose 33 点索引
         private const val NOSE = 0

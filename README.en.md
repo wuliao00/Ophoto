@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/Android-API%2026--35%20(ColorOS%20%2F%20OxygenOS)-10B981)](https://developer.android.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 Direct Signed APK Download**: [**Ophoto v2.0.0 Quiet Vision**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> **📥 Direct Signed APK Download**: [**Ophoto v2.1.0 Steady Pose**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 **Ophoto** (`com.ophoto`) is a clean-room open-source professional photography application tailored for **OPPO, OnePlus, and realme smartphones** (ColorOS / OxygenOS / realme UI) while remaining 100% compatible with standard Android 8.0+ devices.
 
@@ -20,6 +20,10 @@ A token-driven redesign following the Ophoto v2 interactive prototype. Dark is f
 - **Navigation**: the viewfinder is the root; gallery / settings / filters / field assistant / darkroom are reached from it and return with the back arrow or system back.
 
 See [`docs/v2-design.md`](docs/v2-design.md) for tokens, wiring and the 390×844 local render checks.
+
+## v2.1.0 · Steady Pose
+
+The on-device pose model moves from MediaPipe Pose Landmarker **Lite** (5.78MB) to **Heavy** (30.66MB, float16, Apache-2.0, SHA-256 `64437af8…bc7b`). Same `PoseLandmarker` API and 33 landmarks, so the shoulder-width / tilt / subject-centre summary logic is unchanged. The loader requests the GPU delegate first and falls back to CPU; a new One Euro filter (`PoseSmoother`) smooths the seven continuous fields of `SubjectSummary` without touching the confidence gate. RTMPose / ncnn family swap is left for a PC comparison round.
 
 ## Key Capabilities
 
