@@ -80,6 +80,9 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
     @Volatile
     private var pendingMaxEdge: Int = 96
 
+    /** 大尺寸回读（RTMPose 640px）复用同一块整帧缓冲，避免每帧分配 10MB。 */
+    private var fullFrameReadbackBuffer: ByteBuffer? = null
+
     private var onSurfaceReadyCallback: ((Preview.SurfaceProvider) -> Unit)? = null
     @Volatile
     private var initializationError: Throwable? = null
@@ -213,7 +216,11 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         }
     }
 
-    /** 按目标尺寸逐行回读：GL 原点在左下，行序在此翻转成位图朝向。 */
+    /**
+     * 按目标尺寸回读：GL 原点在左下，行序在此翻转成位图朝向。
+     * 大图（RTMPose 640px，输出 ≥240 行）整帧一次 glReadPixels 后 CPU 降采样，避免数百次同步回读；
+     * 小图（场景 96/160 行）仍按行读取，传输量更小。
+     */
     private fun readbackPixels(onReady: (IntArray, Int, Int) -> Unit) {
         val srcW = viewportW
         val srcH = viewportH
@@ -221,26 +228,52 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
         val scale = minOf(1f, pendingMaxEdge.toFloat() / max(srcW, srcH))
         val w = (srcW * scale).toInt().coerceAtLeast(8)
         val h = (srcH * scale).toInt().coerceAtLeast(8)
-        val rowBytes = srcW * 4
-        val row = ByteBuffer.allocateDirect(rowBytes).order(ByteOrder.nativeOrder())
         val out = IntArray(w * h)
-        val ok = runCatching {
-            for (y in 0 until h) {
-                // 输出的第 y 行对应 GL 自下而上的第 y 行
-                val glY = (y * srcH / h).coerceIn(0, srcH - 1)
-                row.position(0)
-                GLES30.glReadPixels(0, glY, srcW, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, row)
-                row.position(0)
-                for (x in 0 until w) {
-                    val sx = (x * srcW / w).coerceIn(0, srcW - 1)
-                    val i = sx * 4
-                    val r = row.get(i).toInt() and 0xFF
-                    val g = row.get(i + 1).toInt() and 0xFF
-                    val b = row.get(i + 2).toInt() and 0xFF
-                    out[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        val ok = if (h >= 240 && w < srcW) {
+            runCatching {
+                val needed = srcW * srcH * 4
+                var frame = fullFrameReadbackBuffer
+                if (frame == null || frame.capacity() < needed) {
+                    frame = ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder())
+                    fullFrameReadbackBuffer = frame
                 }
-            }
-        }.isSuccess
+                frame.position(0)
+                GLES30.glReadPixels(0, 0, srcW, srcH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, frame)
+                frame.position(0)
+                for (y in 0 until h) {
+                    val glY = (y * srcH / h).coerceIn(0, srcH - 1)
+                    val rowBase = glY * srcW * 4
+                    for (x in 0 until w) {
+                        val sx = (x * srcW / w).coerceIn(0, srcW - 1)
+                        val i = rowBase + sx * 4
+                        val r = frame.get(i).toInt() and 0xFF
+                        val g = frame.get(i + 1).toInt() and 0xFF
+                        val b = frame.get(i + 2).toInt() and 0xFF
+                        out[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+            }.isSuccess
+        } else {
+            val rowBytes = srcW * 4
+            val row = ByteBuffer.allocateDirect(rowBytes).order(ByteOrder.nativeOrder())
+            runCatching {
+                for (y in 0 until h) {
+                    // 输出的第 y 行对应 GL 自下而上的第 y 行
+                    val glY = (y * srcH / h).coerceIn(0, srcH - 1)
+                    row.position(0)
+                    GLES30.glReadPixels(0, glY, srcW, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, row)
+                    row.position(0)
+                    for (x in 0 until w) {
+                        val sx = (x * srcW / w).coerceIn(0, srcW - 1)
+                        val i = sx * 4
+                        val r = row.get(i).toInt() and 0xFF
+                        val g = row.get(i + 1).toInt() and 0xFF
+                        val b = row.get(i + 2).toInt() and 0xFF
+                        out[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+            }.isSuccess
+        }
         if (ok) onReady(out, w, h)
     }
 
@@ -256,6 +289,7 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
                 oesTextureId = 0
             }
         }
+        fullFrameReadbackBuffer = null
         activeSurface?.release()
         activeSurface = null
         super.onDetachedFromWindow()

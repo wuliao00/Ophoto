@@ -1,6 +1,47 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to **Ophoto (`com.ophoto`)** will be documented in this file.
+
+## [v2.3.0] - 2026-12-27 — *Swift Pose · ncnn CPU & 5Hz Refresh*
+
+### 姿态引擎：ONNX Runtime → ncnn（RTMPose-m 保留，默认仍 MediaPipe Heavy）
+- RTMPose-m + YOLOX-tiny 迁移到 **ncnn 20261020**（BSD-3-Clause，vendored Android-Vulkan 静态库，
+  arm64-v8a + armeabi-v7a；`app/src/main/cpp/ncnn` + `ophoto_ncnn.cpp` JNI，自 `AAssetManager` 加载模型）。
+  移除 `onnxruntime-android`、旧 `RtmpPoseEstimator` 与两块 ONNX（APK debug 454.7MB → 367.0MB）。
+- **模型**：RTMPose-m 用 pnnx 20261020 转 ncnn，**fp32 权重**（param 18,829 B / bin 54,304,240 B）；
+  YOLOX-tiny 在 Focus stem 后切图，ncnn 只跑 Conv 主干（fp16，param 22,633 B / bin 10,197,728 B），
+  Kotlin 做 Focus `3×416×416 → 12×208×208`（通道 `(wf*2+hf)*3+c`）与阈值 0.25 / IoU 0.65 的 top-k NMS。
+  检测器在 14 张 demo 图上与旧 end2end ONNX **逐框一致（PC 0 diff）**；哈希记录在 `MODEL_NOTICE.txt` 与 `PoseModelAssetTest`。
+- **真机验证**（vivo V2156A · Android 11 · Dimensity 700）：`NcnnPoseInstrumentedTest` 14 图（10 正 / 4 负）CPU 全通过；
+  初始化 0.63–0.79s；单图 0.06–0.62s（10 正例 0.14–0.62s，负例 0.06–0.20s；不含一次被 vivo freezer 暂停的记录），
+  预热 portrait 0.11–0.13s（无相机竞争）/ 0.22–0.35s（相机同时运行）。
+  与 v2.2.0 的 ORT 版（单图 0.23–1.16s）相比约 2× 快；与 ORT 版摘要（置信度 / 肩宽 / 身高 / 中心）基本对齐。
+- **GPU 加速**：ncnn Vulkan 路径已实现并通过真机验证（`NCNN-VULKAN`，14 图结果与 CPU 一致），但该机首次 shader
+  初始化 **11.8s**、预热 portrait 0.33–0.44s，比 CPU 的 0.11–0.13s 慢 2.5–3.9×，故默认走 **ncnn CPU**（2 线程）。
+  NNAPI 随 ONNX Runtime 一并退役；本轮加速结论为「Vulkan 已评估，CPU 胜出」。
+- APK 原生库 ABI 收敛为 **arm64-v8a + armeabi-v7a**（现代 Android 真机全覆盖；不再提供 x86 / x86_64 原生库）。
+
+### 5Hz 姿态刷新与 GL 回读优化
+- 把姿态循环从 1.5s 场景 / 自动导演循环拆出，目标 **200ms（5Hz）**；场景循环保持 1.5s。
+  两个循环通过 `Mutex` 串行化 GL 回读槽位，避免并发取帧互相覆盖。
+- `GlLutPreviewView`：大尺寸回读（RTMPose 640px，输出 ≥240 行）改为**整帧一次 `glReadPixels` + CPU 降采样**，
+  避免 640 次逐行同步回读；小图（场景 96 / MediaPipe 160）仍按行读取。
+- 真机节奏：MediaPipe Heavy（GPU）**4.96Hz**（201.7ms/轮）；RTMPose-m（ncnn CPU，空场景无主体）**4.79Hz**（208.6ms/轮）。
+  有主体时 RTMPose 还要叠加姿态推理耗时，实际节奏会低于 5Hz。
+- 新增 3 项 raw YOLOX 解码 / NMS 单测；JVM / Robolectric 共 **103 项通过**。
+
+### 真机功耗 / 发热对比（180s × 2，同一室内取景场景，亮度固定 80/255、USB 常亮，Debug v2.3.0）
+
+| 引擎 | App CPU 秒 | 单核占用 | 节奏 | CPU/GPU 温度 | 电池温度 | 机身温度 |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| MediaPipe Heavy (GPU delegate) | 155.24 | 86.2% | 4.96Hz | 42.7 → 42.8°C | 27 → 28°C | 35.9 → 35.6°C |
+| RTMPose-m (ncnn CPU) | 319.13 | 177.3% | 4.79Hz | 48.7 → 50.6°C | 26 → 27°C | 34.8 → 36.4°C |
+
+- 说明：取景画面无人物，RTMPose 只跑检测器；真实人像场景还要叠加 RTMPose 姿态推理，耗电 / 发热会更高。
+- 结论：**默认保留 MediaPipe Heavy**（CPU 占用与发热明显更低）；RTMPose-m 由
+  「设置 → 拍摄 → 姿态模型」切换，用于远景 / 多人的高精度场景。
+- 注：vivo ROM 在 `dumpsys batterystats --reset` 后不输出 `Estimated power use` 段，因此用 `/proc` CPU 秒数 +
+  `dumpsys thermalservice` 温度作为可重复的相对指标。设备电池 100% 且 USB 供电，无法测真实放电 mAh。
 
 ## [v2.2.0] - 2026-12-27 — *True Pose · RTMPose-m 端侧接入（ONNX Runtime）*
 

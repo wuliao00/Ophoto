@@ -20,6 +20,8 @@ interface PoseEstimator {
 object PoseEstimatorFactory {
     fun create(context: Context, engine: PoseEngine): PoseEstimator = when (engine) {
         PoseEngine.MEDIAPIPE_HEAVY -> PoseLandmarkerEstimator(context)
-        PoseEngine.RTMPOSE_M -> RtmpPoseEstimator(context)
+        // v2.3.0 起 RTMPose-m 由 ncnn 执行（v2.2.0 的 ONNX Runtime 实现已退役）。
+        // 这台 vivo 上 Vulkan 初始化 11.8s、单帧 0.33–0.44s，CPU 仅 0.11–0.13s，所以默认 CPU。
+        PoseEngine.RTMPOSE_M -> NcnnPoseEstimator(context, preferVulkan = false)
     }
 }

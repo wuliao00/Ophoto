@@ -9,20 +9,38 @@ ankle 27/28, heel 29/30); only the model capacity changed. On load the app asks 
 GPU delegate first and falls back to CPU if the device rejects it.
 
 ────────────────────────────────────────────────────────────────────────────
-v2.2.0 · RTMPose-m engine (optional; selectable in Settings → 拍摄 → 姿态模型)
+v2.3.0 · RTMPose-m engine on ncnn (optional; Settings → 拍摄 → 姿态模型)
 
-rtmpose_m_body7_256x192.onnx — OpenMMLab RTMPose-m (SimCC, body7, 256×192, 17 COCO keypoints)
+Runtime: ncnn 20261020 (BSD-3-Clause, Tencent), Android-Vulkan static package, vendored under
+app/src/main/cpp/ncnn (headers + arm64-v8a / armeabi-v7a libncnn.a + libglslang.a).
+License texts: app/src/main/cpp/ncnn/LICENSES/ncnn-LICENSE.txt and glslang-LICENSE.txt.
+ONNX Runtime Android (MIT) was removed in v2.3.0; v2.2.0 shipped it as the experimental runtime.
+Default RTMPose execution is ncnn CPU (2 threads). The ncnn Vulkan GPU path is implemented and
+tested but is ~2.6–3.9× slower on the reference Dimensity 700 / Mali-G57 device (and needs ~12s
+first-time shader initialization), so it is not enabled by default.
+
+rtmpose_m_body7_256x192.ncnn.param / .bin — OpenMMLab RTMPose-m (SimCC, body7, 256×192, 17 COCO keypoints)
 Source: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip
-        (end2end.onnx from the zip; renamed for clarity; sha256 of the zip itself is not recorded here)
-Bytes: 54,330,655  SHA-256: 5c0a4bf67953e6d2ac43ce15e77dc9d5d354ae18430a47d2c5963a7bc5683e3c
+        (end2end.onnx from the zip; converted with pnnx 20261020, fp16=0 → fp32 weights)
+Param bytes: 18,829   SHA-256: a99cfa8deefb5da8bc891d657bdae0da75ceca6ddbbdc1eabd4f5c9b661990a0
+Bin bytes:   54,304,240  SHA-256: 54f907da406bf06c05171bb85f05311989fed81d90c156cab0aa083f887556ec
 License: Apache-2.0 (OpenMMLab MMPose / RTMPose), https://github.com/open-mmlab/mmpose
 
-yolox_tiny_person_416.onnx — YOLOX-tiny person detector (COCO person class, input 416×416)
+yolox_tiny_person_416_focus.ncnn.param / .bin — YOLOX-tiny person detector
+  (COCO person class; app applies the Focus stem 3×416×416 → 12×208×208 and does threshold/NMS in Kotlin)
 Source: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_tiny_8xb8-300e_humanart-6f3252f9.zip
-        (end2end.onnx from the zip; renamed for clarity)
-Bytes: 20,283,006  SHA-256: ceb11c07298f95c50d7c5abeb906d03340c85f23aa79e3e66966e7fb6c307250
+        (end2end.onnx from the zip; graph truncated after the Focus stem; pnnx 20251016 → ncnn fp16)
+Param bytes: 22,633   SHA-256: 1609ca259cfec6c2f53329857212b63655aa2602e5da1adc04f30be209bfb562
+Bin bytes:   10,197,728  SHA-256: 9565c6674ebab30f7d11d4e34255277f8c500a1ef7247db906078158a3a3d070
 License: Apache-2.0 (Megvii YOLOX; checkpoint redistributed by OpenMMLab MMPose)
 
-Runtime: com.microsoft.onnxruntime:onnxruntime-android:1.22.0 (MIT), CPU execution provider.
-All inference is on-device; no network. The default engine remains MediaPipe Heavy; RTMPose-m
-is opt-in until measured on the user's device.
+All inference is on-device; no network.
+
+────────────────────────────────────────────────────────────────────────────
+v2.2.0 history (ONNX Runtime assets removed from the APK in v2.3.0)
+
+rtmpose_m_body7_256x192.onnx — Bytes 54,330,655, SHA-256
+  5c0a4bf67953e6d2ac43ce15e77dc9d5d354ae18430a47d2c5963a7bc5683e3c (Apache-2.0, OpenMMLab)
+yolox_tiny_person_416.onnx — Bytes 20,283,006, SHA-256
+  ceb11c07298f95c50d7c5abeb906d03340c85f23aa79e3e66966e7fb6c307250 (Apache-2.0, Megvii / OpenMMLab)
+Runtime was com.microsoft.onnxruntime:onnxruntime-android:1.22.0 (MIT), CPU execution provider.

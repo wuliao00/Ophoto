@@ -78,7 +78,7 @@ enum class WatermarkMode(val label: String, val hint: String) {
 /** v2.2.0 端侧姿态模型：MediaPipe Heavy（33 点）或 RTMPose-m（17 点 COCO）。 */
 enum class PoseEngine(val label: String, val hint: String) {
     MEDIAPIPE_HEAVY("MediaPipe Heavy", "33 点 · GPU 优先 · 默认"),
-    RTMPOSE_M("RTMPose-m", "17 点 · 多人 / 远景 · 实验"),
+    RTMPOSE_M("RTMPose-m", "17 点 · 多人 / 远景 · ncnn"),
 }
 
 data class UserSettings(

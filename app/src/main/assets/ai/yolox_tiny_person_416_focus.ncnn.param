@@ -1,0 +1,283 @@
+7767517
+281 325
+Input                    in0                      0 1 in0
+Convolution              conv_0                   1 1 in0 1 0=24 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=2592
+Swish                    silu_97                  1 1 1 2
+Convolution              conv_1                   1 1 2 3 0=48 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=10368
+Swish                    silu_98                  1 1 3 4
+Split                    splitncnn_0              1 2 4 5 6
+Convolution              conv_2                   1 1 6 7 0=24 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=1152
+Swish                    silu_99                  1 1 7 8
+Convolution              conv_3                   1 1 5 9 0=24 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=1152
+Swish                    silu_100                 1 1 9 10
+Split                    splitncnn_1              1 2 10 11 12
+Convolution              conv_4                   1 1 12 13 0=24 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=576
+Swish                    silu_101                 1 1 13 14
+Convolution              conv_5                   1 1 14 15 0=24 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=5184
+Split                    splitncnn_2              1 2 15 16 17
+Sigmoid                  sigmoid_88               1 1 17 18
+BinaryOp                 mul_0                    2 1 16 18 19 0=2
+BinaryOp                 add_1                    2 1 19 11 20 0=0
+Concat                   cat_0                    2 1 20 8 21 0=0
+Convolution              conv_6                   1 1 21 22 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=2304
+Swish                    silu_102                 1 1 22 23
+Convolution              conv_7                   1 1 23 24 0=96 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=41472
+Swish                    silu_103                 1 1 24 25
+Split                    splitncnn_3              1 2 25 26 27
+Convolution              conv_8                   1 1 27 28 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=4608
+Swish                    silu_104                 1 1 28 29
+Convolution              conv_9                   1 1 26 30 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=4608
+Swish                    silu_105                 1 1 30 31
+Split                    splitncnn_4              1 2 31 32 33
+Convolution              conv_10                  1 1 33 34 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=2304
+Swish                    silu_106                 1 1 34 35
+Convolution              conv_11                  1 1 35 36 0=48 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=20736
+Split                    splitncnn_5              1 2 36 37 38
+Sigmoid                  sigmoid_89               1 1 38 39
+BinaryOp                 mul_2                    2 1 37 39 40 0=2
+BinaryOp                 add_3                    2 1 40 32 41 0=0
+Split                    splitncnn_6              1 2 41 42 43
+Convolution              conv_12                  1 1 43 44 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=2304
+Swish                    silu_107                 1 1 44 45
+Convolution              conv_13                  1 1 45 46 0=48 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=20736
+Split                    splitncnn_7              1 2 46 47 48
+Sigmoid                  sigmoid_90               1 1 48 49
+BinaryOp                 mul_4                    2 1 47 49 50 0=2
+BinaryOp                 add_5                    2 1 50 42 51 0=0
+Split                    splitncnn_8              1 2 51 52 53
+Convolution              conv_14                  1 1 53 54 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=2304
+Swish                    silu_108                 1 1 54 55
+Convolution              conv_15                  1 1 55 56 0=48 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=20736
+Split                    splitncnn_9              1 2 56 57 58
+Sigmoid                  sigmoid_91               1 1 58 59
+BinaryOp                 mul_6                    2 1 57 59 60 0=2
+BinaryOp                 add_7                    2 1 60 52 61 0=0
+Concat                   cat_1                    2 1 61 29 62 0=0
+Convolution              conv_16                  1 1 62 63 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_109                 1 1 63 64
+Split                    splitncnn_10             1 2 64 65 66
+Convolution              conv_17                  1 1 66 67 0=192 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=165888
+Swish                    silu_110                 1 1 67 68
+Split                    splitncnn_11             1 2 68 69 70
+Convolution              conv_18                  1 1 70 71 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=18432
+Swish                    silu_111                 1 1 71 72
+Convolution              conv_19                  1 1 69 73 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=18432
+Swish                    silu_112                 1 1 73 74
+Split                    splitncnn_12             1 2 74 75 76
+Convolution              conv_20                  1 1 76 77 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_113                 1 1 77 78
+Convolution              conv_21                  1 1 78 79 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Split                    splitncnn_13             1 2 79 80 81
+Sigmoid                  sigmoid_92               1 1 81 82
+BinaryOp                 mul_8                    2 1 80 82 83 0=2
+BinaryOp                 add_9                    2 1 83 75 84 0=0
+Split                    splitncnn_14             1 2 84 85 86
+Convolution              conv_22                  1 1 86 87 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_114                 1 1 87 88
+Convolution              conv_23                  1 1 88 89 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Split                    splitncnn_15             1 2 89 90 91
+Sigmoid                  sigmoid_93               1 1 91 92
+BinaryOp                 mul_10                   2 1 90 92 93 0=2
+BinaryOp                 add_11                   2 1 93 85 94 0=0
+Split                    splitncnn_16             1 2 94 95 96
+Convolution              conv_24                  1 1 96 97 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_115                 1 1 97 98
+Convolution              conv_25                  1 1 98 99 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Split                    splitncnn_17             1 2 99 100 101
+Sigmoid                  sigmoid_94               1 1 101 102
+BinaryOp                 mul_12                   2 1 100 102 103 0=2
+BinaryOp                 add_13                   2 1 103 95 104 0=0
+Concat                   cat_2                    2 1 104 72 105 0=0
+Convolution              conv_26                  1 1 105 106 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_116                 1 1 106 107
+Split                    splitncnn_18             1 2 107 108 109
+Convolution              conv_27                  1 1 109 110 0=384 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=663552
+Swish                    silu_117                 1 1 110 111
+Convolution              conv_28                  1 1 111 112 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=73728
+Swish                    silu_118                 1 1 112 113
+Split                    splitncnn_19             1 4 113 114 115 116 117
+Pooling                  maxpool2d_85             1 1 117 118 0=0 1=5 11=5 12=1 13=2 2=1 3=2 5=1
+Pooling                  maxpool2d_86             1 1 116 119 0=0 1=9 11=9 12=1 13=4 2=1 3=4 5=1
+Pooling                  maxpool2d_87             1 1 115 120 0=0 1=13 11=13 12=1 13=6 2=1 3=6 5=1
+Concat                   cat_3                    4 1 114 118 119 120 121 0=0
+Convolution              conv_29                  1 1 121 122 0=384 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=294912
+Swish                    silu_119                 1 1 122 123
+Split                    splitncnn_20             1 2 123 124 125
+Convolution              conv_30                  1 1 125 126 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=73728
+Swish                    silu_120                 1 1 126 127
+Convolution              conv_31                  1 1 124 128 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=73728
+Swish                    silu_121                 1 1 128 129
+Convolution              conv_32                  1 1 129 130 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_122                 1 1 130 131
+Convolution              conv_33                  1 1 131 132 0=192 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=331776
+Swish                    silu_123                 1 1 132 133
+Concat                   cat_4                    2 1 133 127 134 0=0
+Convolution              conv_34                  1 1 134 135 0=384 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=147456
+Swish                    silu_124                 1 1 135 136
+Convolution              conv_35                  1 1 136 137 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=73728
+Swish                    silu_125                 1 1 137 138
+Split                    splitncnn_21             1 2 138 139 140
+Interp                   interpolate_83           1 1 140 141 0=1 1=2.0 2=2.0 6=0
+Concat                   cat_5                    2 1 141 108 142 0=0
+Split                    splitncnn_22             1 2 142 143 144
+Convolution              conv_36                  1 1 144 145 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_126                 1 1 145 146
+Convolution              conv_37                  1 1 143 147 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_127                 1 1 147 148
+Convolution              conv_38                  1 1 148 149 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_128                 1 1 149 150
+Convolution              conv_39                  1 1 150 151 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_129                 1 1 151 152
+Concat                   cat_6                    2 1 152 146 153 0=0
+Convolution              conv_40                  1 1 153 154 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_130                 1 1 154 155
+Convolution              conv_41                  1 1 155 156 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=18432
+Swish                    silu_131                 1 1 156 157
+Split                    splitncnn_23             1 2 157 158 159
+Interp                   interpolate_84           1 1 159 160 0=1 1=2.0 2=2.0 6=0
+Concat                   cat_7                    2 1 160 65 161 0=0
+Split                    splitncnn_24             1 2 161 162 163
+Convolution              conv_42                  1 1 163 164 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_132                 1 1 164 165
+Convolution              conv_43                  1 1 162 166 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_133                 1 1 166 167
+Convolution              conv_44                  1 1 167 168 0=48 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=2304
+Swish                    silu_134                 1 1 168 169
+Convolution              conv_45                  1 1 169 170 0=48 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=20736
+Swish                    silu_135                 1 1 170 171
+Concat                   cat_8                    2 1 171 165 172 0=0
+Convolution              conv_46                  1 1 172 173 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_136                 1 1 173 174
+Split                    splitncnn_25             1 2 174 175 176
+Convolution              conv_47                  1 1 176 177 0=96 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=82944
+Swish                    silu_137                 1 1 177 178
+Concat                   cat_9                    2 1 178 158 179 0=0
+Split                    splitncnn_26             1 2 179 180 181
+Convolution              conv_48                  1 1 181 182 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=18432
+Swish                    silu_138                 1 1 182 183
+Convolution              conv_49                  1 1 180 184 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=18432
+Swish                    silu_139                 1 1 184 185
+Convolution              conv_50                  1 1 185 186 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_140                 1 1 186 187
+Convolution              conv_51                  1 1 187 188 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_141                 1 1 188 189
+Concat                   cat_10                   2 1 189 183 190 0=0
+Convolution              conv_52                  1 1 190 191 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_142                 1 1 191 192
+Split                    splitncnn_27             1 2 192 193 194
+Convolution              conv_53                  1 1 194 195 0=192 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=331776
+Swish                    silu_143                 1 1 195 196
+Concat                   cat_11                   2 1 196 139 197 0=0
+Split                    splitncnn_28             1 2 197 198 199
+Convolution              conv_54                  1 1 199 200 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=73728
+Swish                    silu_144                 1 1 200 201
+Convolution              conv_55                  1 1 198 202 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=73728
+Swish                    silu_145                 1 1 202 203
+Convolution              conv_56                  1 1 203 204 0=192 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_146                 1 1 204 205
+Convolution              conv_57                  1 1 205 206 0=192 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=331776
+Swish                    silu_147                 1 1 206 207
+Concat                   cat_12                   2 1 207 201 208 0=0
+Convolution              conv_58                  1 1 208 209 0=384 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=147456
+Swish                    silu_148                 1 1 209 210
+Convolution              conv_59                  1 1 175 211 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=9216
+Swish                    silu_149                 1 1 211 212
+Split                    splitncnn_29             1 2 212 213 214
+Convolution              conv_60                  1 1 193 215 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=18432
+Swish                    silu_150                 1 1 215 216
+Split                    splitncnn_30             1 2 216 217 218
+Convolution              conv_61                  1 1 210 219 0=96 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=36864
+Swish                    silu_151                 1 1 219 220
+Split                    splitncnn_31             1 2 220 221 222
+Convolution              conv_62                  1 1 214 223 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_152                 1 1 223 224
+Convolution              conv_63                  1 1 224 225 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_153                 1 1 225 226
+Convolution              conv_64                  1 1 213 227 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_154                 1 1 227 228
+Convolution              conv_65                  1 1 228 229 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_155                 1 1 229 230
+Split                    splitncnn_32             1 2 230 231 232
+Convolution              conv_66                  1 1 226 233 0=80 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=7680
+Convolution              conv_67                  1 1 232 234 0=4 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=384
+Convolution              conv_68                  1 1 231 235 0=1 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=96
+Convolution              conv_69                  1 1 218 236 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_156                 1 1 236 237
+Convolution              conv_70                  1 1 237 238 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_157                 1 1 238 239
+Convolution              conv_71                  1 1 217 240 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_158                 1 1 240 241
+Convolution              conv_72                  1 1 241 242 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_159                 1 1 242 243
+Split                    splitncnn_33             1 2 243 244 245
+Convolution              conv_73                  1 1 239 246 0=80 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=7680
+Convolution              conv_74                  1 1 245 247 0=4 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=384
+Convolution              conv_75                  1 1 244 248 0=1 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=96
+Convolution              conv_76                  1 1 222 249 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_160                 1 1 249 250
+Convolution              conv_77                  1 1 250 251 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_161                 1 1 251 252
+Convolution              conv_78                  1 1 221 253 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_162                 1 1 253 254
+Convolution              conv_79                  1 1 254 255 0=96 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=82944
+Swish                    silu_163                 1 1 255 256
+Split                    splitncnn_34             1 2 256 257 258
+Convolution              conv_80                  1 1 252 259 0=80 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=7680
+Convolution              conv_81                  1 1 258 260 0=4 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=384
+Convolution              conv_82                  1 1 257 261 0=1 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=1 6=96
+Permute                  permute_164              1 1 233 262 0=3
+Reshape                  reshape_173              1 1 262 263 0=80 1=2704
+Permute                  permute_165              1 1 246 264 0=3
+Reshape                  reshape_174              1 1 264 265 0=80 1=676
+Permute                  permute_166              1 1 259 266 0=3
+Reshape                  reshape_175              1 1 266 267 0=80 1=169
+Permute                  permute_167              1 1 234 268 0=3
+Reshape                  reshape_176              1 1 268 269 0=4 1=2704
+Permute                  permute_168              1 1 247 270 0=3
+Reshape                  reshape_177              1 1 270 271 0=4 1=676
+Permute                  permute_169              1 1 260 272 0=3
+Reshape                  reshape_178              1 1 272 273 0=4 1=169
+Permute                  permute_170              1 1 235 274 0=3
+Reshape                  reshape_179              1 1 274 275 0=2704
+Permute                  permute_171              1 1 248 276 0=3
+Reshape                  reshape_180              1 1 276 277 0=676
+Permute                  permute_172              1 1 261 278 0=3
+Reshape                  reshape_181              1 1 278 279 0=169
+Concat                   cat_13                   3 1 263 265 267 280 0=0
+Sigmoid                  sigmoid_95               1 1 280 281
+Concat                   cat_14                   3 1 275 277 279 282 0=0
+Sigmoid                  sigmoid_96               1 1 282 283
+Concat                   cat_15                   3 1 269 271 273 284 0=0
+Slice                    tensor_split_0           1 2 284 285 286 -23300=2,2,-233 1=1
+MemoryData               pnnx_1133                0 1 287 0=2 1=3549
+MemoryData               pnnx_1139                0 1 288 0=2 1=3549
+BinaryOp                 mul_14                   2 1 285 287 289 0=2
+BinaryOp                 add_15                   2 1 289 288 290 0=0
+MemoryData               pnnx_1133_pnnxshadow1    0 1 291 0=2 1=3549
+UnaryOp                  exp_16                   1 1 286 292 0=7
+BinaryOp                 mul_17                   2 1 292 291 293 0=2
+Slice                    unbind_0                 1 2 290 294 295 -23300=2,-233,-233 1=1
+Reshape                  reshape_182              1 1 295 296 0=3549
+Split                    splitncnn_35             1 2 296 297 298
+Reshape                  reshape_183              1 1 294 299 0=3549
+Split                    splitncnn_36             1 2 299 300 301
+Slice                    unbind_1                 1 2 293 302 303 -23300=2,-233,-233 1=1
+Reshape                  reshape_184              1 1 303 304 0=3549
+Reshape                  reshape_185              1 1 302 305 0=3549
+BinaryOp                 div_18                   1 1 305 306 0=3 1=1 2=2.0
+Split                    splitncnn_37             1 2 306 307 308
+BinaryOp                 sub_19                   2 1 300 307 309 0=1
+BinaryOp                 div_20                   1 1 304 310 0=3 1=1 2=2.0
+Split                    splitncnn_38             1 2 310 311 312
+BinaryOp                 sub_21                   2 1 297 311 313 0=1
+BinaryOp                 add_22                   2 1 301 308 314 0=0
+BinaryOp                 add_23                   2 1 298 312 315 0=0
+ExpandDims               unsqueeze_187            1 1 309 316 -23303=1,-1
+ExpandDims               unsqueeze_188            1 1 313 317 -23303=1,-1
+ExpandDims               unsqueeze_189            1 1 314 318 -23303=1,-1
+ExpandDims               unsqueeze_190            1 1 315 319 -23303=1,-1
+Concat                   cat_16                   4 1 316 317 318 319 out0 0=1
+ExpandDims               unsqueeze_191            1 1 283 321 -23303=1,-1
+BinaryOp                 mul_24                   2 1 281 321 322 0=2
+Crop                     select_0                 1 1 322 323 -23310=1,1 -23311=1,1 -23309=1,0
+Squeeze                  squeeze_186              1 1 323 out1 -23303=1,1

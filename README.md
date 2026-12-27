@@ -1,4 +1,4 @@
-# Ophoto · 专业相机 × 3D LUT 胶片滤镜 × 摄影现场助手
+﻿# Ophoto · 专业相机 × 3D LUT 胶片滤镜 × 摄影现场助手
 
 [![CI](https://github.com/wuliao00/Ophoto/actions/workflows/ci.yml/badge.svg)](https://github.com/wuliao00/Ophoto/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/wuliao00/Ophoto?color=FF6A2B&label=APK%20Release)](https://github.com/wuliao00/Ophoto/releases/latest)
@@ -6,7 +6,7 @@
 [![Stack](https://img.shields.io/badge/Kotlin%202.0-Compose%20%2B%20Camera2%20%2B%20OpenGL%20ES%203.0-E5B869)](app/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v2.2.0 True Pose 正式签名版**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
+> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v2.3.0 Swift Pose 正式签名版**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
 > **英文文档 / English README**: [README.en.md](README.en.md) · **架构与安全规范**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **浏览器实时光学预览台**: [`docs/web-studio/index.html`](docs/web-studio/index.html)
 
 **Ophoto**（包名：`com.ophoto`）是一款专为 **OPPO / OnePlus（一加）/ realme 真我（ColorOS 13–17 / OxygenOS / realme UI）** 深度打磨、同时完整兼容主流 Android 8.0+（API 26–35）机型的**专业光学相机、实时 3D LUT 胶片调色、系统大师模式悬浮窗与摄影现场助手一体化应用**。
@@ -45,6 +45,18 @@
 - **真机实测**（vivo V2156A · Android 11 · Dimensity 700 · 8GB）：初始化 671ms；单帧 0.23–1.16s，预热 portrait 0.41–0.43s；14 张 demo 图 10 正 4 负，与 PC 预期全部一致（street .705 / night_neon_street .864 / daystreet .755 / portrait .630 …）。
 - **默认仍 MediaPipe Heavy**：这台机器上 RTMPose 单帧 0.4–1.1s 偏重；想试精度可在设置里切换。
 - 资产与许可：[`MODEL_NOTICE.txt`](app/src/main/assets/ai/MODEL_NOTICE.txt)；对比与实测细节：[`docs/pose-model-eval.md`](docs/pose-model-eval.md)。另修：AI 胶囊不再在无主体时显示「构图 0」。
+
+---
+
+## v2.3.0 姿态引擎 · Swift Pose（ncnn CPU + 5Hz Refresh）
+
+- **ncnn 接棒 ONNX Runtime**：RTMPose-m + YOLOX-tiny 迁移到 **ncnn 20261020**（BSD-3-Clause，Android-Vulkan 静态库，arm64-v8a + armeabi-v7a；JNI 直接自 `AAssetManager` 加载模型）。移除 `onnxruntime-android`、旧 ORT 实现与两块 ONNX；运行时模型改为 4 个 ncnn 文件（RTMPose-m **fp32**，YOLOX-tiny fp16 + Focus 在 Kotlin，NMS 在 Kotlin）。APK debug 454.7MB → 367.0MB。
+- **管线**：640 长边取景帧 → YOLOX Focus `12×208×208` → ncnn Conv 主干 → Kotlin NMS（阈值 0.25 / IoU 0.65）→ 前 4 人 4:3 裁切 192×256 → RTMPose-m SimCC（17 点）→ `SubjectSummary` → 1€ 滤波 → FocalAdvisor / CompositionAssist。检测框在 14 张 demo 图上与旧 end2end ONNX 完全一致（PC 0 diff）。
+- **真机验证**（vivo V2156A · Android 11 · Dimensity 700）：`NcnnPoseInstrumentedTest` 14 图（10 正 / 4 负）CPU 全通过；初始化 **0.63–0.79s**；单图 **0.06–0.62s**，预热 portrait **0.11–0.13s**（无相机竞争）；比 v2.2.0 的 ORT 版单图约 2× 快，摘要数值与 ORT 版基本对齐。
+- **5Hz 刷新**：姿态循环与 1.5s 场景循环解耦，目标 200ms；真机实测 MediaPipe Heavy（GPU）**4.96Hz**、RTMPose-m（ncnn CPU，空场景）**4.79Hz**（有主体时受姿态推理耗时限制）。640px GL 回读改为整帧一次 `glReadPixels` 后降采样。
+- **GPU 加速**：ncnn Vulkan 路径已实现并真机验证（`NCNN-VULKAN`，14 图结果一致），但该机首次初始化 **11.8s**、预热 0.33–0.44s，比 CPU 的 0.11–0.13s 慢 2.5–3.9×，因此默认走 **ncnn CPU**；NNAPI 随 ONNX Runtime 退役。
+- **功耗 / 发热与默认**：180s 同场景实测 MediaPipe Heavy 155.2 CPU-s / 86.2% 单核 / CPU 42.8°C；RTMPose-m ncnn CPU 319.1 CPU-s / 177.3% / 50.6°C（空场景仅检测器）。**默认仍为 MediaPipe Heavy**；设置 → 拍摄 → 姿态模型可切 RTMPose-m。
+- **ABI**：仅保留 arm64-v8a + armeabi-v7a（现代 Android 真机；x86/x86_64 模拟器不再提供原生库）。许可：ncnn / glslang 文本在 `app/src/main/cpp/ncnn/LICENSES/`，模型 SHA-256 在 [`MODEL_NOTICE.txt`](app/src/main/assets/ai/MODEL_NOTICE.txt)，细节见 [`docs/pose-model-eval.md`](docs/pose-model-eval.md)。
 
 ---
 

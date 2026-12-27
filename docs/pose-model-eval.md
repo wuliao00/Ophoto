@@ -94,3 +94,68 @@
 复现：`gradlew testDebugUnitTest`（100 项）→ `gradlew assembleDebug assembleDebugAndroidTest` →
 adb install 主包与测试包 → `adb shell am instrument -w -e class com.ophoto.engine.pose.RtmpPoseInstrumentedTest com.ophoto.test/androidx.test.runner.AndroidJUnitRunner`。
 逐图结果写到 `/sdcard/Android/data/com.ophoto/files/diag-rtm-test.txt`。
+
+## v2.3.0 真机实测 · ncnn 移植 / Vulkan / 5Hz / 功耗发热
+
+### 模型转换与 PC 对照
+- **ncnn 20261020**（BSD-3-Clause，vendored Android-Vulkan 静态库，arm64-v8a + armeabi-v7a）。JNI 在
+  `app/src/main/cpp/ophoto_ncnn.cpp`，Kotlin 在 `NcnnPoseEstimator.kt`，模型自 `AAssetManager` 直接加载。
+  许可文本：`app/src/main/cpp/ncnn/LICENSES/`。
+- **RTMPose-m**：onnx_sdk 原模型用 pnnx 20261020、`fp16=0` 转 ncnn（fp32 权重）：param 18,829 B /
+  bin 54,304,240 B，SHA-256 见 `MODEL_NOTICE.txt`。PC 上与 ORT 的 SimCC 最大差 ~1e-4，argmax 一致；
+  旧 pnnx（20251016）权重差 ~0.01 且在 arm64 上会让边缘脚踝 argmax 翻转，因此改用新 pnnx + fp32。
+- **YOLOX-tiny**：原 end2end ONNX 的 Focus stem 为 `Reshape[1,3,208,2,208,2] → Transpose[0,5,3,1,2,4]
+  → Reshape[1,12,208,208]`；ncnn 无 TopK/NMS 层，因此在 Focus 后切图，只导出 `boxes [1,3549,4]` 与
+  `person_scores [1,3549]`；pnnx 20251016 → ncnn fp16（param 22,633 B / bin 10,197,728 B）。
+- **Kotlin 侧**：Focus 通道 `(wf*2+hf)*3+c`（p00→0..2、p10→3..5、p01→6..8、p11→9..11）；NMS：阈值 0.25、
+  IoU 0.65（原 end2end 图 NMS IoU=0.65）、top-4，坐标 / letterbox scale 回原图。
+- **PC 对照**：14 张 demo 图上，Focus 后的 raw 解码 + Kotlin NMS 与原 end2end ONNX 的 person 框/分
+  **全部一致（0 diff）**；ncnn x86 与 ORT 的差异：检测分 ≤0.004、框 ≤约 4px（fp16 权重）；负例最高
+  person 分 0.105（architecture 0.012 / landscape 0.002 / gourmet 0.000 / travel_coastal_cyan 0.098）。
+
+### 真机 ncnn（vivo V2156A · Android 11 · MT6833 / Dimensity 700 · 8GB）
+- `NcnnPoseInstrumentedTest`（CPU + Vulkan）**OK (1 test)**。CPU：14 图（10 正 / 4 负）全对；init **0.63–0.79s**
+  （internal 0.63–0.74s）；单图 **0.06–0.62s**（10 正例 0.14–0.62s，负例 0.06–0.20s；不含一次被 vivo freezer
+  暂停 76.7s 的记录）；预热 portrait **114 / 116 / 129ms**（无相机竞争）。
+- 与 v2.2.0 ORT 版对比（单图）：portrait 304 vs 843ms、softglow 249 vs 642、sunlight 388 vs 1156、
+  studio 265 vs 351、travel 230 vs 354、daystreet 616 vs 1054、night 391 vs 923、street 142 vs 347、
+  bistro 406 vs 738；摘要与 ORT 相近（portrait .624/.108/.649/.508 vs ORT .630/.104/.649/.510；
+  sunlight .600/.336/.659/.511 vs ORT .589/.337/.665/.511；street .703/.013/.155/.506 vs ORT .705/.013/.156/.506）。
+- **稳定性**：一次 82s 停顿是 vivo 后台 freezer（`/proc/<pid>/cgroup` → `freezer:/frozen`，当时前台是短信），
+  把 MainActivity 拉回前台后测试立即继续并跑完；与 ncnn 无关。真机跑重测试需保持 MainActivity 前台。
+- **Vulkan**：init **11,811ms**；14 图结果与 CPU 一致（portrait .624、sunlight .589、street detTop .365）；
+  单图 0.21–0.97s，预热 portrait **443 / 329 / 325ms** → 比 CPU 慢 **2.5–3.9×**。Vulkan 路径确认生效
+  （`initInfo=1,1,1,...`，`delegate=NCNN-VULKAN`），但生产默认 CPU。
+- **开发中修复**：初版 Kotlin Focus 把 p01/p10 两对通道写反，真机表现是 street detTop 仅 0.030、
+  sunlight 检测框顶部偏移 26px（h=0.260）；按 ONNX perm 修正后 CPU 14 图全对、sunlight h=0.659，
+  检测框与 PC/ORT 一致。
+
+### 5Hz 刷新（相机循环）
+- 姿态循环与 1.5s 场景 / 自动导演循环拆分，目标 **200ms**；两个循环用 `Mutex` 串行化 GL 回读槽位。
+- 真机取景画面（无人物）：MediaPipe Heavy（GPU）**4.96Hz**（201.7ms/轮）；RTMPose-m（ncnn CPU）
+  **4.79Hz**（208.6ms/轮）。RTMPose 空场景只跑检测器（单轮 121–206ms）；有人物时还要叠加最多 4 个候选的
+  pose 推理，实际节奏由推理耗时决定（低于 5Hz）。
+- `GlLutPreviewView`：RTMPose 的 640px 回读由逐行 640 次 `glReadPixels` 改为整帧一次（约 10MB 复用缓冲）+
+  CPU 降采样；场景 96px / MediaPipe 160px 仍按行读取。相机循环稳定，无回读超时。
+
+### 功耗与发热（180s × 2，同场景，亮度 80/255，USB 常亮，Debug v2.3.0）
+
+| 引擎 | App CPU 秒 | 单核占用 | 节奏 | CPU/GPU 温度 | 电池温度 | 机身温度 |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| MediaPipe Heavy (GPU delegate) | 155.24 | 86.2% | 4.96Hz | 42.7 → 42.8°C | 27 → 28°C | 35.9 → 35.6°C |
+| RTMPose-m (ncnn CPU) | 319.13 | 177.3% | 4.79Hz | 48.7 → 50.6°C | 26 → 27°C | 34.8 → 36.4°C |
+
+- 条件：室内天花板取景画面（**无人物**）、屏常亮、App 前台；MediaPipe Heavy 用 GPU delegate，
+  RTMPose-m 用 ncnn CPU（2 线程）；同一部手机连续两段 180s。
+- 说明：无人物 → RTMPose 只跑检测器；真实人像还要运行 RTMPose 姿态推理，耗电 / 发热会更高。
+  电池 100% 且 USB 供电，vivo ROM 在 `batterystats --reset` 后不输出 `Estimated power use` 段，
+  因此用 `/proc/<pid>/stat` CPU 秒数与 `dumpsys thermalservice`（CPU/GPU/BATTERY/SKIN）温度作相对指标。
+- 结论：**默认保留 MediaPipe Heavy**（CPU 占用 / 发热明显更低）；RTMPose-m 用于精度优先的远景 / 多人 / 全身场景，
+  在「设置 → 拍摄 → 姿态模型」切换。
+
+### 复现（v2.3.0）
+`gradlew testDebugUnitTest`（103 项）→ `gradlew assembleDebug assembleDebugAndroidTest` →
+adb install 主包与测试包 →
+`adb shell am instrument -w -e class com.ophoto.engine.pose.NcnnPoseInstrumentedTest com.ophoto.test/androidx.test.runner.AndroidJUnitRunner`
+（启动后 2s 内把 MainActivity 拉前台避免 vivo freezer）。逐图结果：
+`/sdcard/Android/data/com.ophoto/files/diag-ncnn-test.txt`（CPU 断言全量，Vulkan 仅记录）。

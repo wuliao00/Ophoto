@@ -71,6 +71,14 @@ val hasReleaseSigning = releaseStoreFile != null &&
 android {
     namespace = "com.ophoto"
     compileSdk = 35
+    ndkVersion = "30.0.16248370"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     sourceSets {
         getByName("main") {
@@ -104,9 +112,18 @@ android {
         applicationId = "com.ophoto"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "2.2.0"
+        versionCode = 26
+        versionName = "2.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_static")
+                cppFlags += listOf("-std=c++17")
+            }
+        }
     }
 
     buildTypes {
@@ -196,8 +213,6 @@ dependencies {
     implementation(libs.zxing.core)
     // 端侧姿态模型运行时（模型文件 assets/ai/pose_landmarker_heavy.task，Apache-2.0）
     implementation(libs.androidx.mediapipe.tasks.vision)
-    // v2.2.0 可选 RTMPose-m / YOLOX-tiny 推理（ONNX Runtime Android，MIT）
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
 

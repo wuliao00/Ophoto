@@ -42,7 +42,7 @@ internal fun rtmLetterbox(srcWidth: Int, srcHeight: Int, size: Int = 416): RtmLe
     )
 }
 
-internal data class RtmDetection(
+data class RtmDetection(
     val x1: Float,
     val y1: Float,
     val x2: Float,
@@ -81,6 +81,76 @@ internal fun parseYoloXPersonDetections(
     return out.sortedByDescending { it.score }.take(limit.coerceAtLeast(0))
 }
 
+/**
+ * YOLOX raw 输出（NMS 前）：boxes [count,4] = x1,y1,x2,y2（模型输入像素），personScores [count]。
+ * 只保留 score ≥ 阈值，按 score 降序做 greedy NMS（IoU > [nmsIoU] 抑制），取前 [limit] 个。
+ * 坐标 / [scale] 回原图。与旧 end2end ONNX 输出在阈值 0.30 / IoU 0.65 下等价。
+ */
+internal fun parseYoloXRawPersonDetections(
+    boxes: FloatArray,
+    personScores: FloatArray,
+    count: Int,
+    scale: Float,
+    scoreThreshold: Float = 0.30f,
+    limit: Int = 4,
+    nmsIoU: Float = 0.65f,
+): List<RtmDetection> {
+    val safeScale = if (scale > 0f && scale.isFinite()) scale else 1f
+    val safeCount = min(count, min(personScores.size, boxes.size / 4)).coerceAtLeast(0)
+    val keepLimit = limit.coerceAtLeast(0)
+    if (safeCount == 0 || keepLimit == 0) return emptyList()
+
+    val candidates = IntArray(safeCount)
+    var n = 0
+    for (i in 0 until safeCount) {
+        val score = personScores[i]
+        if (score.isFinite() && score >= scoreThreshold) candidates[n++] = i
+    }
+    if (n == 0) return emptyList()
+
+    val ranked = candidates.copyOf(n).sortedByDescending { personScores[it] }
+    val picked = ArrayList<RtmDetection>(keepLimit)
+    val pickedIdx = ArrayList<Int>(keepLimit)
+    for (i in ranked) {
+        val base = i * 4
+        val x1 = boxes[base]
+        val y1 = boxes[base + 1]
+        val x2 = boxes[base + 2]
+        val y2 = boxes[base + 3]
+        if (!(x1.isFinite() && y1.isFinite() && x2.isFinite() && y2.isFinite())) continue
+        if (x2 <= x1 || y2 <= y1) continue
+        var suppressed = false
+        // greedy NMS against already selected anchors (anchors are in model-input pixels)
+        for (k in pickedIdx.indices) {
+            val j = pickedIdx[k]
+            val jb = j * 4
+            val ix1 = max(x1, boxes[jb])
+            val iy1 = max(y1, boxes[jb + 1])
+            val ix2 = min(x2, boxes[jb + 2])
+            val iy2 = min(y2, boxes[jb + 3])
+            val inter = max(0f, ix2 - ix1) * max(0f, iy2 - iy1)
+            val areaA = (x2 - x1) * (y2 - y1)
+            val areaB = (boxes[jb + 2] - boxes[jb]) * (boxes[jb + 3] - boxes[jb + 1])
+            val union = areaA + areaB - inter
+            if (union > 0f && inter / union > nmsIoU) {
+                suppressed = true
+                break
+            }
+        }
+        if (suppressed) continue
+        picked += RtmDetection(
+            x1 = x1 / safeScale,
+            y1 = y1 / safeScale,
+            x2 = x2 / safeScale,
+            y2 = y2 / safeScale,
+            score = personScores[i],
+        )
+        pickedIdx += i
+        if (picked.size >= keepLimit) break
+    }
+    return picked
+}
+
 internal data class RtmCrop(val cx: Float, val cy: Float, val w: Float, val h: Float)
 
 /** bbox_xyxy2cs(padding=1.25) + top_down_affine 的 4:3 外扩，得到 192×256 的输入裁切。 */
@@ -101,7 +171,7 @@ internal fun rtmCropFor(
 }
 
 /** 17 点姿态；坐标为模型输入空间像素（decode 后）或归一化空间，由调用方约定。 */
-internal class Pose17(
+class Pose17(
     val xs: FloatArray,
     val ys: FloatArray,
     val scores: FloatArray,

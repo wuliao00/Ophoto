@@ -1,7 +1,7 @@
 {
-  "version": "2.2.0",
-  "version_code": 25,
-  "tag": "v2.2.0",
+  "version": "2.3.0",
+  "version_code": 26,
+  "tag": "v2.3.0",
   "channel": "stable",
-  "codename": "True Pose · RTMPose-m on ONNX Runtime"
+  "codename": "Swift Pose · ncnn CPU & 5Hz Refresh"
 }

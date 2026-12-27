@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/Android-API%2026--35%20(ColorOS%20%2F%20OxygenOS)-10B981)](https://developer.android.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 Direct Signed APK Download**: [**Ophoto v2.2.0 True Pose**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> **📥 Direct Signed APK Download**: [**Ophoto v2.3.0 Swift Pose**](https://github.com/wuliao00/Ophoto/releases/latest) · **中文文档**: [README.md](README.md) · **Changelog**: [CHANGELOG.md](CHANGELOG.md) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 **Ophoto** (`com.ophoto`) is a clean-room open-source professional photography application tailored for **OPPO, OnePlus, and realme smartphones** (ColorOS / OxygenOS / realme UI) while remaining 100% compatible with standard Android 8.0+ devices.
 
@@ -31,6 +31,16 @@ The on-device pose model moves from MediaPipe Pose Landmarker **Lite** (5.78MB) 
 - Switch it in **Settings → 拍摄 → 姿态模型** (MediaPipe Heavy stays the default). Switching recreates the session and clears the smoother.
 - On-device check (vivo V2156A, Android 11, Dimensity 700): init 671ms; per-frame 0.23–1.16s, warm portrait 0.41–0.43s; 14 demo images (10 positive / 4 negative) matched the PC reference exactly.
 - Also fixed: the AI chip no longer shows "构图 0" when there is no subject.
+
+## v2.3.0 · Swift Pose — ncnn CPU & 5Hz Refresh
+
+- **ONNX Runtime → ncnn**: the optional RTMPose-m + YOLOX-tiny engine now runs on **ncnn 20261020** (BSD-3-Clause, vendored Android-Vulkan static libraries for arm64-v8a + armeabi-v7a, JNI loading straight from `AAssetManager`). The ONNX Runtime dependency, the old ORT estimator and both ONNX assets are removed; RTMPose-m uses fp32 ncnn weights, YOLOX-tiny uses fp16 weights, with the Focus stem and NMS implemented in Kotlin. Debug APK: 454.7MB → 367.0MB.
+- **Pipeline**: 640px frame → YOLOX Focus 12×208×208 → ncnn Conv backbone → Kotlin NMS (score 0.25 / IoU 0.65) → top 4 people → 4:3 padded 192×256 crop → RTMPose-m SimCC (17 COCO keypoints) → `SubjectSummary` → One Euro filter → FocalAdvisor / CompositionAssist. Detector boxes match the former end2end ONNX exactly on all 14 test images (0 diff on PC).
+- **On-device** (vivo V2156A, Android 11, Dimensity 700): `NcnnPoseInstrumentedTest` passes 10 positives / 4 negatives on CPU; init 0.63–0.79s; per-image 0.06–0.62s, warm portrait 0.11–0.13s without camera contention; about 2× faster than the v2.2.0 ORT version, with summaries aligned to ORT.
+- **5Hz refresh**: the pose loop is decoupled from the 1.5s scene loop with a 200ms target; measured 4.96Hz for MediaPipe Heavy (GPU) and 4.79Hz for RTMPose-m (ncnn CPU, empty scene; a real subject adds pose inference time). Large GL readbacks (640px) now do one full-frame `glReadPixels` followed by CPU downsampling.
+- **GPU acceleration**: the ncnn Vulkan path is implemented and verified on-device (`NCNN-VULKAN`, same 14-image results) but its 11.8s first-time initialization and 0.33–0.44s warm frames are 2.5–3.9× slower than CPU (0.11–0.13s) on this Mali-G57, so **ncnn CPU is the production path**; NNAPI retired together with ONNX Runtime.
+- **Power / heat & default**: over 180s in the same viewfinder scene, MediaPipe Heavy used 155.2 CPU-seconds (86.2% of one core, 42.8°C CPU); RTMPose-m ncnn CPU used 319.1 CPU-seconds (177.3%, 50.6°C CPU) while running the detector only. **MediaPipe Heavy stays the default**; RTMPose-m is one tap away in Settings → 拍摄 → 姿态模型.
+- **ABIs**: arm64-v8a + armeabi-v7a only (modern Android phones; x86/x86_64 emulator native libraries are no longer shipped). License texts live in `app/src/main/cpp/ncnn/LICENSES/`; model hashes are in `MODEL_NOTICE.txt`.
 
 ## Key Capabilities
 

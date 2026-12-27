@@ -145,6 +145,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -193,6 +195,8 @@ private enum class ProDialTab(val label: String) {
 }
 
 private val ISO_STOPS = listOf(50, 100, 200, 400, 800, 1600, 3200, 6400, 12800)
+private const val POSE_REFRESH_TARGET_MS = 200L
+private const val POSE_REFRESH_MIN_DELAY_MS = 30L
 private val SHUTTER_STOPS = listOf(
     1.0 / 8000.0,
     1.0 / 4000.0,
@@ -588,54 +592,18 @@ fun CameraScreen(
         }
     }
 
-    LaunchedEffect(
-        smartMode, hasCameraPerm, previewStreaming, isRecordingVideo, sheet,
-        settings.poseEngine, settings.aiFocalAdvisorEnabled, settings.compositionAssistMode,
-    ) {
+    // 帧采集串行锁：场景（96px，1.5s）与姿态（640/320px，目标 5Hz）两个循环共用 GL 回读槽位。
+    val frameCaptureMutex = remember { Mutex() }
+
+    // 自动导演（场景识别 / 懒人滤镜 / 专业曝光）：1.5 秒一轮，与姿态刷新节奏解耦。
+    LaunchedEffect(smartMode, hasCameraPerm, previewStreaming, isRecordingVideo, sheet) {
         if (!hasCameraPerm || !previewStreaming || isRecordingVideo) return@LaunchedEffect
         while (true) {
             delay(1500)
             // 场景识别是锦上添花：任何一步出问题都只跳过本轮，绝不让首页闪退。
             try {
-                // 端侧姿态模型：每轮顺带测一次主体（模型未就绪/无主体都静默跳过，上层退回纯场景信号）
-                if (settings.aiFocalAdvisorEnabled || settings.compositionAssistMode == CompositionAssistMode.SMART) {
-                    val wantedEngine = settings.poseEngine
-                    val subject = withContext(Dispatchers.Default) {
-                        runCatching {
-                            val existing = poseEstimator
-                            val est = if (existing != null && existing.engine == wantedEngine) {
-                                existing
-                            } else {
-                                runCatching { existing?.close() }
-                                PoseEstimatorFactory.create(context, wantedEngine).also { poseEstimator = it }
-                            }
-                            if (!est.isReady) return@runCatching null
-                            if (wantedEngine == PoseEngine.RTMPOSE_M) {
-                                // YOLOX-tiny 输入 416：384 长边会漏掉 street 的远人，640 才稳定；GL 回读上限也放到 640
-                                val bmp = grabPoseBitmap(maxEdge = 640, maxEdgeCap = 640) ?: return@runCatching null
-                                est.estimate(bmp)
-                            } else {
-                                val bmp = grabPoseBitmap(maxEdge = 320, maxEdgeCap = 160) ?: return@runCatching null
-                                val scaled = if (bmp.width > 320) {
-                                    android.graphics.Bitmap.createScaledBitmap(
-                                        bmp, 320,
-                                        (320f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true,
-                                    )
-                                } else bmp
-                                est.estimate(scaled)
-                            }
-                        }.getOrNull()
-                    }
-                    if (subject == null) {
-                        poseSmoother.reset()
-                        poseEstimate = null
-                    } else {
-                        // 1€ 滤波：压住静止时的关键点抖动，移动时自动放开
-                        poseEstimate = poseSmoother.filter(subject, android.os.SystemClock.elapsedRealtime() / 1000f)
-                    }
-                }
                 val decision = withContext(Dispatchers.Default) {
-                    val frame = grabSceneFrame() ?: return@withContext null
+                    val frame = frameCaptureMutex.withLock { grabSceneFrame() } ?: return@withContext null
                     val signal = SceneSignalExtractor.fromPixels(frame.first, frame.second, frame.third)
                     lastSceneSignal = signal
                     val scene = sceneStabilizer.submit(SceneClassifier.classify(signal))
@@ -671,6 +639,77 @@ fun CameraScreen(
                     "auto director skipped a round: ${e.javaClass.simpleName}",
                 )
             }
+        }
+    }
+
+    // 端侧姿态模型：目标 5Hz（200ms）。RTMPose-m（ncnn CPU）单帧约 0.1–0.6s，有主体时自然受推理耗时限制；
+    // MediaPipe Heavy 可按 5Hz 刷新；模型未就绪 / 无主体都静默跳过，上层退回纯场景信号。
+    LaunchedEffect(
+        sheet, hasCameraPerm, previewStreaming, isRecordingVideo,
+        settings.poseEngine, settings.aiFocalAdvisorEnabled, settings.compositionAssistMode,
+    ) {
+        if (!hasCameraPerm || !previewStreaming || isRecordingVideo) return@LaunchedEffect
+        if (!(settings.aiFocalAdvisorEnabled || settings.compositionAssistMode == CompositionAssistMode.SMART)) {
+            poseEstimate = null
+            poseSmoother.reset()
+            return@LaunchedEffect
+        }
+        val wantedEngine = settings.poseEngine
+        poseEstimator?.let { existing ->
+            if (existing.engine != wantedEngine) {
+                runCatching { existing.close() }
+                poseEstimator = null
+                poseEstimate = null
+                poseSmoother.reset()
+            }
+        }
+        if (poseEstimator == null) {
+            poseEstimator = withContext(Dispatchers.Default) {
+                runCatching { PoseEstimatorFactory.create(context, wantedEngine) }.getOrNull()
+            }
+        }
+        while (true) {
+            val roundStart = android.os.SystemClock.elapsedRealtime()
+            try {
+                val subject = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val est = poseEstimator ?: return@runCatching null
+                        if (!est.isReady) return@runCatching null
+                        if (wantedEngine == PoseEngine.RTMPOSE_M) {
+                            // YOLOX-tiny 输入 416：384 长边会漏掉 street 的远人，640 才稳定；GL 回读上限也放到 640
+                            val bmp = frameCaptureMutex.withLock { grabPoseBitmap(maxEdge = 640, maxEdgeCap = 640) }
+                                ?: return@runCatching null
+                            est.estimate(bmp)
+                        } else {
+                            val bmp = frameCaptureMutex.withLock { grabPoseBitmap(maxEdge = 320, maxEdgeCap = 160) }
+                                ?: return@runCatching null
+                            val scaled = if (bmp.width > 320) {
+                                android.graphics.Bitmap.createScaledBitmap(
+                                    bmp, 320,
+                                    (320f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true,
+                                )
+                            } else bmp
+                            est.estimate(scaled)
+                        }
+                    }.getOrNull()
+                }
+                if (subject == null) {
+                    poseSmoother.reset()
+                    poseEstimate = null
+                } else {
+                    // 1€ 滤波：压住静止时的关键点抖动，移动时自动放开
+                    poseEstimate = poseSmoother.filter(subject, android.os.SystemClock.elapsedRealtime() / 1000f)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.ophoto.core.log.SafeLogger.warn(
+                    "CameraScreen",
+                    "pose loop skipped a round: ${e.javaClass.simpleName}",
+                )
+            }
+            val elapsed = android.os.SystemClock.elapsedRealtime() - roundStart
+            delay((POSE_REFRESH_TARGET_MS - elapsed).coerceAtLeast(POSE_REFRESH_MIN_DELAY_MS))
         }
     }
 

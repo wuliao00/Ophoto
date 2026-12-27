@@ -158,4 +158,58 @@ class RtmpPoseMathTest {
         // 0.35 正好卡在浮点均值边界，用 0.36 验证「过了门槛就能出摘要」
         assertNotNull(summarizeCoco17Normalized(standingPose(score = 0.36f)))
     }
+
+    @Test
+    fun `raw yolox parser filters scores scales coordinates and keeps top limit`() {
+        val boxes = floatArrayOf(
+            10f, 20f, 50f, 100f,     // .40
+            100f, 100f, 200f, 300f,  // .80
+            0f, 0f, 5f, 5f,          // .10 below threshold
+            200f, 200f, 260f, 400f,  // .60
+            300f, 300f, 400f, 500f,  // .55
+        )
+        val scores = floatArrayOf(0.40f, 0.80f, 0.10f, 0.60f, 0.55f)
+        val out = parseYoloXRawPersonDetections(
+            boxes = boxes,
+            personScores = scores,
+            count = 5,
+            scale = 0.5f,
+            scoreThreshold = 0.30f,
+            limit = 2,
+            nmsIoU = 0.65f,
+        )
+        assertEquals(2, out.size)
+        assertEquals(0.80f, out[0].score, 1e-6f)
+        assertEquals(200f, out[0].x1, 1e-4f)
+        assertEquals(600f, out[0].y2, 1e-4f)
+        assertEquals(0.60f, out[1].score, 1e-6f)
+        assertEquals(400f, out[1].x1, 1e-4f)
+        assertEquals(800f, out[1].y2, 1e-4f)
+    }
+
+    @Test
+    fun `raw yolox parser applies greedy nms at iou 0_65 and skips overlapping boxes`() {
+        val boxes = floatArrayOf(
+            0f, 0f, 100f, 100f,      // .90 kept
+            10f, 10f, 100f, 100f,    // .80 IoU .81 -> suppressed
+            25f, 0f, 125f, 100f,     // .75 IoU .60 with first -> kept at 0.65
+            300f, 0f, 400f, 100f,    // .70 separate -> kept
+        )
+        val scores = floatArrayOf(0.90f, 0.80f, 0.75f, 0.70f)
+        val out = parseYoloXRawPersonDetections(boxes, scores, 4, 1f, limit = 4, nmsIoU = 0.65f)
+        assertEquals(listOf(0.90f, 0.75f, 0.70f), out.map { it.score })
+    }
+
+    @Test
+    fun `raw yolox parser ignores non finite and invalid boxes`() {
+        val boxes = floatArrayOf(
+            0f, 0f, 100f, 100f,
+            50f, 50f, 40f, 40f,      // x2 < x1
+            Float.NaN, 0f, 10f, 10f,
+        )
+        val scores = floatArrayOf(0.9f, 0.8f, 0.7f, Float.NaN, 0.5f)
+        val out = parseYoloXRawPersonDetections(boxes, scores, 5, 1f)
+        assertEquals(1, out.size)
+        assertEquals(0.9f, out[0].score, 1e-6f)
+    }
 }

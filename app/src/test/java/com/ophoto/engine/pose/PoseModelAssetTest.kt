@@ -43,20 +43,29 @@ class PoseModelAssetTest {
     }
 
     @Test
-    fun rtmpPoseAndYoloxTinyModelsMatchTheirRecordedDigests() {
+    fun ncnnPoseAndYoloxTinyModelsMatchTheirRecordedDigests() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val names = context.assets.list("ai")?.toList().orEmpty()
-        assertTrue("RTMPose-m ONNX 必须存在", "rtmpose_m_body7_256x192.onnx" in names)
-        assertTrue("YOLOX-tiny ONNX 必须存在", "yolox_tiny_person_416.onnx" in names)
-        assertEquals("ai/rtmpose_m_body7_256x192.onnx", RtmpPoseEstimator.RTM_POSE_ASSET)
-        assertEquals("ai/yolox_tiny_person_416.onnx", RtmpPoseEstimator.RTM_DET_ASSET)
+        assertFalse("v2.3.0 起不再打包 ONNX 模型", names.any { it.endsWith(".onnx") })
+        assertEquals("ai/rtmpose_m_body7_256x192.ncnn.param", NcnnPoseEstimator.POSE_PARAM_ASSET)
+        assertEquals("ai/rtmpose_m_body7_256x192.ncnn.bin", NcnnPoseEstimator.POSE_MODEL_ASSET)
+        assertEquals("ai/yolox_tiny_person_416_focus.ncnn.param", NcnnPoseEstimator.DET_PARAM_ASSET)
+        assertEquals("ai/yolox_tiny_person_416_focus.ncnn.bin", NcnnPoseEstimator.DET_MODEL_ASSET)
 
-        val (poseSize, poseSha) = digest(context, RtmpPoseEstimator.RTM_POSE_ASSET)
-        assertEquals(54_330_655L, poseSize)
-        assertEquals("5c0a4bf67953e6d2ac43ce15e77dc9d5d354ae18430a47d2c5963a7bc5683e3c", poseSha)
+        val (poseParamSize, poseParamSha) = digest(context, NcnnPoseEstimator.POSE_PARAM_ASSET)
+        assertEquals(18_829L, poseParamSize)
+        assertEquals("a99cfa8deefb5da8bc891d657bdae0da75ceca6ddbbdc1eabd4f5c9b661990a0", poseParamSha)
 
-        val (detSize, detSha) = digest(context, RtmpPoseEstimator.RTM_DET_ASSET)
-        assertEquals(20_283_006L, detSize)
-        assertEquals("ceb11c07298f95c50d7c5abeb906d03340c85f23aa79e3e66966e7fb6c307250", detSha)
+        val (poseSize, poseSha) = digest(context, NcnnPoseEstimator.POSE_MODEL_ASSET)
+        assertEquals(54_304_240L, poseSize)
+        assertEquals("54f907da406bf06c05171bb85f05311989fed81d90c156cab0aa083f887556ec", poseSha)
+
+        val (detParamSize, detParamSha) = digest(context, NcnnPoseEstimator.DET_PARAM_ASSET)
+        assertEquals(22_633L, detParamSize)
+        assertEquals("1609ca259cfec6c2f53329857212b63655aa2602e5da1adc04f30be209bfb562", detParamSha)
+
+        val (detSize, detSha) = digest(context, NcnnPoseEstimator.DET_MODEL_ASSET)
+        assertEquals(10_197_728L, detSize)
+        assertEquals("9565c6674ebab30f7d11d4e34255277f8c500a1ef7247db906078158a3a3d070", detSha)
     }
 }
