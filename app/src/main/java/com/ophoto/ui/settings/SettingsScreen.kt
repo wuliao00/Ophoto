@@ -63,6 +63,7 @@ import com.ophoto.engine.camera.MeteringSample
 import com.ophoto.core.storage.MediaStoreSaver
 import com.ophoto.data.local.FloatingHudStyle
 import com.ophoto.data.local.ViewfinderBrightnessMode
+import com.ophoto.engine.pose.PoseModelTier
 import com.ophoto.data.local.UserSettings
 import com.ophoto.data.local.VideoLutMode
 import com.ophoto.data.local.VolumeKeyAction
@@ -287,6 +288,17 @@ internal fun SettingsAdvancedScreen(
                 SettingSwitchRow("触屏即拍", settings.touchToCapture) { v -> scope.launch { container.preferences.update { it.copy(touchToCapture = v) } } }
                 SettingSwitchRow("前摄镜像保持", settings.mirrorFrontCamera) { v -> scope.launch { container.preferences.update { it.copy(mirrorFrontCamera = v) } } }
                 SettingSwitchRow("AI 焦段顾问（按场景与主体距离推荐焦距）", settings.aiFocalAdvisorEnabled) { v -> scope.launch { container.preferences.update { it.copy(aiFocalAdvisorEnabled = v) } } }
+                Spacer(Modifier.height(6.dp))
+                Text("姿态模型档位（Heavy 缺文件自动回退 Lite）", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(PoseModelTier.entries) { tier ->
+                        TopHudChip(tier.label, settings.poseModelTier == tier) {
+                            scope.launch { container.preferences.update { it.copy(poseModelTier = tier) } }
+                        }
+                    }
+                }
+                Text(settings.poseModelTier.hint, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                SettingSwitchRow("姿态信号平滑（OneEuro 时序滤波，关掉抖动更大）", settings.poseSmoothingEnabled) { v -> scope.launch { container.preferences.update { it.copy(poseSmoothingEnabled = v) } } }
                 SettingSwitchRow("智能构图（自动选网格并提示主体落点）", settings.compositionAssistMode == com.ophoto.engine.composition.CompositionAssistMode.SMART) { v -> scope.launch { container.preferences.update { it.copy(compositionAssistMode = if (v) com.ophoto.engine.composition.CompositionAssistMode.SMART else com.ophoto.engine.composition.CompositionAssistMode.SINGLE) } } }
                 SettingSwitchRow("参考图叠层（在取景里叠照片对位构图）", settings.referenceOverlayEnabled) { v -> scope.launch { container.preferences.update { it.copy(referenceOverlayEnabled = v) } } }
                 Spacer(Modifier.height(6.dp))

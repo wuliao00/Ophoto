@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import com.ophoto.engine.composition.CompositionAssistMode
+import com.ophoto.engine.pose.PoseModelTier
 
 private val Context.ophotoDataStore: DataStore<Preferences> by preferencesDataStore(name = "ophoto_settings")
 
@@ -140,6 +141,10 @@ data class UserSettings(
     val poseGuideEnabled: Boolean = true,
     /** 识别到人像场景时自动浮出姿势蒙版；关闭后只从工具行手动打开。 */
     val poseGuideAutoShow: Boolean = true,
+    /** 端侧姿态模型档位：Heavy（缺文件自动回退 Full → Lite）/ Full / Lite。 */
+    val poseModelTier: PoseModelTier = PoseModelTier.HEAVY,
+    /** 姿态信号 OneEuro 时序平滑：关闭后直接用逐轮原始值（抖动更大）。 */
+    val poseSmoothingEnabled: Boolean = true,
 
     // ── 构图辅助 / AI 焦段 / 参考图（v1.12.0）──────────────────
     /** 构图辅助模式：关闭 / 单网格 / 全网格 / 智能构图（按场景+主体自动选线）。 */
@@ -211,6 +216,8 @@ class AppPreferences(private val context: Context) {
         val UI_SOUND_ENABLED = booleanPreferencesKey("ui_sound_enabled")
         val POSE_GUIDE_ENABLED = booleanPreferencesKey("pose_guide_enabled")
         val POSE_GUIDE_AUTO_SHOW = booleanPreferencesKey("pose_guide_auto_show")
+        val POSE_MODEL_TIER = stringPreferencesKey("pose_model_tier")
+        val POSE_SMOOTHING = booleanPreferencesKey("pose_smoothing_enabled")
         val COMPOSITION_ASSIST_MODE = stringPreferencesKey("composition_assist_mode")
         val AI_FOCAL_ADVISOR = booleanPreferencesKey("ai_focal_advisor_enabled")
         val REFERENCE_OVERLAY = booleanPreferencesKey("reference_overlay_enabled")
@@ -283,6 +290,8 @@ class AppPreferences(private val context: Context) {
             uiSoundEnabled = this[Keys.UI_SOUND_ENABLED] ?: true,
             poseGuideEnabled = this[Keys.POSE_GUIDE_ENABLED] ?: true,
             poseGuideAutoShow = this[Keys.POSE_GUIDE_AUTO_SHOW] ?: true,
+            poseModelTier = PoseModelTier.fromName(this[Keys.POSE_MODEL_TIER]),
+            poseSmoothingEnabled = this[Keys.POSE_SMOOTHING] ?: true,
             compositionAssistMode = assist(this[Keys.COMPOSITION_ASSIST_MODE]),
             aiFocalAdvisorEnabled = this[Keys.AI_FOCAL_ADVISOR] ?: true,
             referenceOverlayEnabled = this[Keys.REFERENCE_OVERLAY] ?: false,
@@ -346,6 +355,8 @@ class AppPreferences(private val context: Context) {
             pref[Keys.UI_SOUND_ENABLED] = next.uiSoundEnabled
             pref[Keys.POSE_GUIDE_ENABLED] = next.poseGuideEnabled
             pref[Keys.POSE_GUIDE_AUTO_SHOW] = next.poseGuideAutoShow
+            pref[Keys.POSE_MODEL_TIER] = next.poseModelTier.name
+            pref[Keys.POSE_SMOOTHING] = next.poseSmoothingEnabled
             pref[Keys.COMPOSITION_ASSIST_MODE] = next.compositionAssistMode.name
             pref[Keys.AI_FOCAL_ADVISOR] = next.aiFocalAdvisorEnabled
             pref[Keys.REFERENCE_OVERLAY] = next.referenceOverlayEnabled

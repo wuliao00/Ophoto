@@ -178,6 +178,8 @@ import com.ophoto.engine.composition.CompositionAssist
 import com.ophoto.engine.composition.CompositionAssistMode
 import com.ophoto.engine.focal.FocalAdvisor
 import com.ophoto.engine.pose.PoseLandmarkerEstimator
+import com.ophoto.engine.pose.PoseMatcher
+import com.ophoto.engine.pose.PoseSkeleton
 import com.ophoto.engine.scene.SubjectSummary
 
 private enum class ProDialTab(val label: String) {
@@ -498,6 +500,7 @@ fun CameraScreen(
     // ── 端侧视觉（v1.12.0）：姿态模型主体摘要 + 最近场景信号 + 参考画幅 ──────
     // 必须声明在场景扫描循环之前：循环里的本地函数按引用捕获先行声明的变量。
     var poseEstimate by remember { mutableStateOf<SubjectSummary?>(null) }
+    var poseSkeleton by remember { mutableStateOf<PoseSkeleton?>(null) }
     var lastSceneSignal by remember { mutableStateOf<SceneSignal?>(null) }
     var poseEstimator by remember { mutableStateOf<PoseLandmarkerEstimator?>(null) }
     var referenceAspect by remember { mutableStateOf(ReferenceAspect.PHOTO) }
@@ -579,10 +582,25 @@ fun CameraScreen(
             // 场景识别是锦上添花：任何一步出问题都只跳过本轮，绝不让首页闪退。
             try {
                 // 端侧姿态模型：每轮顺带测一次主体（模型未就绪/无主体都静默跳过，上层退回纯场景信号）
+                // 档位/平滑开关变化时重建 estimator（Heavy 缺文件自动回退 Lite，见 PoseModelTier）
                 if (settings.aiFocalAdvisorEnabled || settings.compositionAssistMode == CompositionAssistMode.SMART) {
-                    val subject = withContext(Dispatchers.Default) {
+                    // 返回 (摘要, 原始骨架)，Compose 状态统一回主线程再写
+                    val poseFrame = withContext(Dispatchers.Default) {
                         runCatching {
-                            val est = poseEstimator ?: PoseLandmarkerEstimator(context).also { poseEstimator = it }
+                            val existing = poseEstimator
+                            val est = if (existing != null &&
+                                existing.tier == settings.poseModelTier &&
+                                existing.smoothingEnabled == settings.poseSmoothingEnabled
+                            ) {
+                                existing
+                            } else {
+                                existing?.close()
+                                PoseLandmarkerEstimator(
+                                    context,
+                                    tier = settings.poseModelTier,
+                                    smoothingEnabled = settings.poseSmoothingEnabled,
+                                ).also { poseEstimator = it }
+                            }
                             if (!est.isReady) return@runCatching null
                             val bmp = grabPoseBitmap() ?: return@runCatching null
                             val scaled = if (bmp.width > 320) {
@@ -591,10 +609,12 @@ fun CameraScreen(
                                     (320f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true,
                                 )
                             } else bmp
-                            est.estimate(scaled)
+                            val summary = est.estimate(scaled)
+                            summary to est.lastSkeleton
                         }.getOrNull()
                     }
-                    poseEstimate = subject
+                    poseEstimate = poseFrame?.first
+                    poseSkeleton = poseFrame?.second
                 }
                 val decision = withContext(Dispatchers.Default) {
                     val frame = grabSceneFrame() ?: return@withContext null
@@ -664,6 +684,10 @@ fun CameraScreen(
     var poseId by remember { mutableStateOf(PoseId.STAND_FRONT) }
     var poseMirrored by remember { mutableStateOf(false) }
     val poseTemplate = remember(poseId, poseMirrored) { PoseGuide.template(poseId, poseMirrored) }
+    // 实时骨架与当前模板的接近程度（约 1.5s 一轮刷新，姿势引导 5Hz 足够）
+    val poseMatchHint = remember(poseSkeleton, poseId) {
+        poseSkeleton?.let { PoseMatcher.matchHint(it, poseId) }
+    }
     // 用户手动关过之后，同一次识别周期内不再自动弹回（Deference：尊重用户的选择）
     var poseDismissedByUser by remember { mutableStateOf(false) }
     // 自动浮现：只在懒人模式、场景稳定成人像、且用户没关过时触发一次
@@ -1298,11 +1322,12 @@ fun CameraScreen(
                     .padding(top = 12.dp, bottom = bottomInset + 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val currentAdvice = remember(lastAutoScene, poseEstimate, lastSceneSignal, zoomRatio) {
-                    FocalAdvisor.advise(
+                val currentAdvice = remember(lastAutoScene, poseEstimate, lastSceneSignal, zoomRatio, poseTemplate, poseVisible) {
+                    FocalAdvisor.adviseWithPose(
                         scene = lastAutoScene ?: SmartScene.STANDARD,
                         signal = lastSceneSignal,
                         subject = poseEstimate,
+                        poseFraming = if (poseVisible) poseTemplate.framing else null,
                         availableZooms = ZOOM_PRESETS,
                         currentZoom = zoomRatio,
                     )
@@ -1384,6 +1409,7 @@ fun CameraScreen(
                     PoseGuideBar(
                         pose = poseTemplate,
                         mirrored = poseMirrored,
+                        matchHint = poseMatchHint,
                         onPrevious = {
                             poseId = PoseGuide.previous(poseId)
                             container.uiSoundPlayer.play(UiSoundPlayer.Cue.POSE_SWITCH)

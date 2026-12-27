@@ -19,6 +19,19 @@
    - 拦截 `.apk` / `.dex` / `.so` / `.sh` / `.js` / `.py` / `.html` 等全部可执行与脚本扩展名。
    - 强制校验 `manifest.json` 的 `min_app_version` 版本兼容性，不通过时完整回滚临时目录并返回结构化错误码（`SECURITY_RISK` / `VERSION_NOT_COMPATIBLE` / `LUT_INVALID`）。
 
+## 3. 端侧视觉：姿态模型与骨架匹配
+
+取景期的「AI 焦段顾问 / 智能构图 / 姿势蒙版」共用一条端侧视觉链路，全部离线、不上传画面：
+
+| 环节 | 位置 | 说明 |
+| --- | --- | --- |
+| 推理适配 | `engine/pose/PoseLandmarkerEstimator` | MediaPipe Pose Landmarker，按 `PoseModelTier`（Heavy→Full→Lite）回退，先 GPU 后 CPU；输出只到 `SubjectSummary`（主体中心/头/肩宽/身高占比/肩倾斜/置信度） |
+| 时序平滑 | `engine/pose/OneEuroFilter` + `SubjectSmoother` | OneEuro 低通，肩宽推断距离不再来回横跳；连续漏检 3 轮后返回 null，上层如实退回「仅场景信号」 |
+| 姿势匹配 | `engine/pose/PoseMatcher` | 归一化骨架（髋中点原点、肩宽尺度）→ 关节角画像打分；离线白模点模板走余弦相似度 |
+| 决策 | `engine/focal/FocalAdvisor` · `engine/composition/CompositionAssist` | 纯 Kotlin，只消费摘要与骨架，不依赖 Android |
+
+模型档位与 RTMPose 升级路线（含许可与集成清单）见 [pose-model-upgrade.md](pose-model-upgrade.md)。
+
 ## 设计系统（v1.6.0 · Quiet Chrome）
 
 | 层 | 位置 | 说明 |

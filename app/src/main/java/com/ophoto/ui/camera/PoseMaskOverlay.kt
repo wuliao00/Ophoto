@@ -144,6 +144,7 @@ fun PoseGuideBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     mirrored: Boolean = false,
+    matchHint: String? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -164,6 +165,23 @@ fun PoseGuideBar(
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )
+        }
+        // 实时匹配提示：当前摆的姿势与模板的接近程度（端侧骨架比对，约 1.5s 刷新）
+        if (!matchHint.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .clip(OphotoShape.Chip)
+                    .background(BrassGold.copy(alpha = 0.16f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = matchHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BrassGold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
         }
         Row(
             modifier = Modifier

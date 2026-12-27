@@ -55,6 +55,7 @@ import com.ophoto.data.local.CompositionGuideType
 import com.ophoto.data.local.UserSettings
 import com.ophoto.data.local.WatermarkMode
 import com.ophoto.engine.composition.CompositionAssistMode
+import com.ophoto.engine.pose.PoseModelTier
 import com.ophoto.ui.theme.OphotoV2Icons
 import com.ophoto.ui.theme.OphotoV2Palette
 import com.ophoto.ui.theme.OphotoV2Shape
@@ -192,6 +193,40 @@ fun SettingsScreen(
                                         toast(if (value) "姿态辅助：开" else "姿态辅助：关")
                                     },
                                     contentDescription = "姿态辅助",
+                                )
+                            },
+                        )
+                        PaperRowDivider()
+                        PaperRow(
+                            icon = OphotoV2Icons.Pose,
+                            title = "姿态模型",
+                            subtitle = "Heavy 缺文件自动回退 Lite · ${settings.poseModelTier.hint}",
+                            trailing = {
+                                V2PaperSegmented(
+                                    options = PoseModelTier.entries.map { it.label.substringBefore(" · ") },
+                                    selectedIndex = settings.poseModelTier.ordinal,
+                                    onSelect = { index ->
+                                        val tier = PoseModelTier.entries[index]
+                                        update { it.copy(poseModelTier = tier) }
+                                        toast("姿态模型：${tier.label}")
+                                    },
+                                    contentDescription = "姿态模型档位",
+                                )
+                            },
+                        )
+                        PaperRowDivider()
+                        PaperRow(
+                            icon = OphotoV2Icons.Pose,
+                            title = "姿态平滑",
+                            subtitle = "OneEuro 时序滤波，关掉抖动更大",
+                            trailing = {
+                                V2PaperSwitch(
+                                    checked = settings.poseSmoothingEnabled,
+                                    onCheckedChange = { value ->
+                                        update { it.copy(poseSmoothingEnabled = value) }
+                                        toast(if (value) "姿态平滑：开" else "姿态平滑：关")
+                                    },
+                                    contentDescription = "姿态平滑",
                                 )
                             },
                         )

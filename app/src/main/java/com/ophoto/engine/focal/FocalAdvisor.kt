@@ -1,5 +1,6 @@
 package com.ophoto.engine.focal
 
+import com.ophoto.engine.pose.PoseFraming
 import com.ophoto.engine.scene.SceneClassifier
 import com.ophoto.engine.scene.SceneSignal
 import com.ophoto.engine.scene.SmartScene
@@ -212,6 +213,47 @@ object FocalAdvisor {
             reason = reasons.distinct().joinToString("；"),
             compressionNote = compressionNoteFor(snappedMm),
             alternatives = alternatives,
+            isOpticallyNative = native,
+        )
+    }
+
+    /** 取景范围 → 等效焦距（半身 85mm / 全身 35mm / 特写 85mm）。 */
+    fun poseFocalMm(framing: PoseFraming): Int = framing.recommendedFocalMm
+
+    /**
+     * 带姿势取景范围的顾问：姿势蒙版打开且主体已检出时，取景范围优先于场景基线
+     * （半身模板直接给 85mm、全身模板给 35mm），再吸附到设备真实档位。
+     * [poseFraming] 为 null 或主体未检出时与 [advise] 完全一致。
+     */
+    fun adviseWithPose(
+        scene: SmartScene,
+        signal: SceneSignal? = null,
+        subject: SubjectSummary? = null,
+        poseFraming: PoseFraming? = null,
+        availableZooms: List<Float> = emptyList(),
+        currentZoom: Float = 1f,
+    ): FocalAdvice {
+        val base = advise(scene, signal, subject, availableZooms, currentZoom)
+        if (poseFraming == null || subject == null) return base
+        val poseMm = poseFocalMm(poseFraming)
+        if (poseMm == base.targetMm) return base
+        val snappedZoom = snapToDevice(poseMm, availableZooms)
+        val snappedMm = zoomToMm(snappedZoom)
+        val native = availableZooms.any { abs(it - mmToZoom(poseMm)) < 0.06f }
+        val reason = (base.reason + "；姿势「${poseFraming.label}」取景建议 ${poseMm}mm")
+            .trimStart('；')
+        return base.copy(
+            targetMm = poseMm,
+            recommendedMm = snappedMm,
+            recommendedZoom = snappedZoom,
+            headline = headlineFor(snappedMm, scene),
+            reason = reason,
+            compressionNote = compressionNoteFor(snappedMm),
+            alternatives = alternativesFor(scene, poseMm)
+                .map { mm -> zoomToMm(snapToDevice(mm, availableZooms)) }
+                .filter { it != snappedMm }
+                .distinct()
+                .take(2),
             isOpticallyNative = native,
         )
     }

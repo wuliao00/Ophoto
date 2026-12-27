@@ -23,3 +23,7 @@ Thumbs.db
 
 # Kotlin build session artifacts
 .kotlin/
+
+# 大模型权重：用 tools/download_pose_model.sh 拉取，不直接提交（Lite 已内置）
+app/src/main/assets/ai/pose_landmarker_full.task
+app/src/main/assets/ai/pose_landmarker_heavy.task

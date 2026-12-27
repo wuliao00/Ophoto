@@ -2,6 +2,30 @@
 
 All notable changes to **Ophoto (`com.ophoto`)** will be documented in this file.
 
+## [Unreleased] — *Pose Signal · 姿态模型升级*
+
+### 姿态模型档位（路线 A：Lite → Full → Heavy）
+- 新增 `PoseModelTier`：同一套 PoseLandmarker API / 33 点索引，只换 `.task` 文件；默认 **Heavy**，按 Heavy → Full → Lite 自动回退，未打包的档位直接跳过（内置 Lite 永远兜底），`activeTier` 记录实际命中档位。
+- 每档先试 GPU delegate、失败退 CPU；初始化失败/推理异常一律吞掉并退回「仅场景信号」顾问模式（原契约不变）。
+- 设置页（v2 纸面 + 高级设置）新增「姿态模型」分段与「姿态平滑」开关，DataStore 持久化（`POSE_MODEL_TIER` / `POSE_SMOOTHING`），切档位即时重建 estimator。
+- 新增 `tools/download_pose_model.sh`（lite/full/heavy/all，Lite 校验 SHA-256）；模型文件不入库，`MODEL_NOTICE.txt` 补充来源与许可说明。
+- 理由：BlazePose model card 的适用范围是单人 / ≤4m / 头部可见，远景、半身、夜景、多人属分布外；换 heavy 只补容量，分布问题留给 RTMPose（见下）。
+
+### 时序平滑（OneEuro）
+- 新增 `OneEuroFilter` / `OneEuroPointFilter` + `SubjectSmoother`：中心/头部/肩宽/身高走 OneEuro，肩倾斜角先解缠绕再滤波，置信度 EMA；连续漏检 3 轮后返回 null，不再拿过期摘要硬撑。
+- 肩宽推断距离不再来回横跳，焦段建议随之稳定；设置里可关（离线对比用）。
+
+### 骨架匹配与姿势 → 焦段
+- 新增 `PoseMatcher`：归一化骨架（髋中点原点、肩宽尺度）→ 12 个内置姿势的关节角画像打分，取景器 `PoseGuideBar` 新增实时提示（已到位 / 再微调 / 更像某个姿势）；离线白模点模板走余弦相似度（`matchAgainstKeypointTemplates`）。
+- 新增 `PoseFraming`（全身 35mm / 半身 85mm / 特写 85mm）并接到 `PoseTemplate`；`FocalAdvisor.adviseWithPose` 让姿势取景优先于场景基线（蒙版关闭或无主体时与 `advise` 完全一致）。
+- 局限已知并写进文档：关节角没有朝向信息，背影与正面不可区分（不参与自动推荐）、手臂下垂与平举也难分；这两类交给离线点模板。
+
+### RTMPose 路线（纯逻辑就绪，ncnn 待集成）
+- 新增 `CocoKeypoints` / `SimCcDecoder` / `RtmpPoseAdapter`（COCO 17 → `SubjectSummary`，身高改用踝点）/ `SkeletonNormalizer`：JNI 侧只要产出 17 个 COCO 点，距离推断、落位、焦段全部零改动复用。
+- 新增 `tools/rtmpose_validate.py`：PC 上 rtmlib（RTMPose-m/l，Apache-2.0）对仓库样张跑检出率对比，确认优势后再做 ncnn。
+- 文档：`docs/pose-model-upgrade.md`（两条路线、索引对照、集成清单、许可速查），`docs/ARCHITECTURE.md` 增加端侧视觉链路一节。
+- 新增 JVM 单测 5 个文件（OneEuro / Smoother / COCO 适配与归一化 / 匹配 / 取景与档位），本沙箱无 JDK 未能执行，需在本地 `./gradlew :app:testDebugUnitTest` 跑一遍。
+
 ## [v2.0.0] - 2026-12-23 — *Quiet Vision · v2 设计系统重做*
 
 按《Ophoto v2 交互原型（优化版）》落地的设计系统与三个主页面（取景器 / 设置 / 图库）。

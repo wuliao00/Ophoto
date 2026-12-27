@@ -29,6 +29,17 @@ enum class PoseId(val label: String) {
     BACK_VIEW("背影"),
 }
 
+/**
+ * 取景范围（framing）：决定该用多长焦段。
+ * 半身配 85mm（人像压缩感）、全身配 35mm（自然透视），与 FocalAdvisor 打通；
+ * 模板自带 framing 优先于按主体占比的启发式推断（见 PoseMatcher.framingFor）。
+ */
+enum class PoseFraming(val label: String, val recommendedFocalMm: Int) {
+    FULL_BODY("全身", 35),
+    HALF_BODY("半身", 85),
+    CLOSE_UP("特写", 85),
+}
+
 /** 设计画框内的归一化点。 */
 data class PosePoint(val x: Float, val y: Float)
 
@@ -43,6 +54,7 @@ data class PoseStroke(val points: List<PosePoint>)
  * @param framingHint 给摄影师的取景提示。
  * @param modelHint 给模特的动作提示。
  * @param bodyTiltDegrees 躯干倾斜角（度），正数表示向右倾。
+ * @param framing 取景范围，决定焦段建议（半身 85mm / 全身 35mm）。
  */
 data class PoseTemplate(
     val id: PoseId,
@@ -52,7 +64,11 @@ data class PoseTemplate(
     val framingHint: String,
     val modelHint: String,
     val bodyTiltDegrees: Float = 0f,
-)
+    val framing: PoseFraming = PoseFraming.FULL_BODY,
+) {
+    /** 本模板的焦段建议（等效 mm），供 FocalAdvisor 直接消费。 */
+    val recommendedFocalMm: Int get() = framing.recommendedFocalMm
+}
 
 object PoseGuide {
 
@@ -97,6 +113,9 @@ object PoseGuide {
 
     /** 是否是适合叠姿势蒙版的场景（画面里可能有人）。 */
     fun isPoseFriendly(scene: SmartScene): Boolean = suggestForScene(scene).isNotEmpty()
+
+    /** 某姿势的取景范围（焦段建议的来源）。 */
+    fun framingFor(id: PoseId): PoseFraming = template(id).framing
 
     private fun p(x: Float, y: Float) = PosePoint(x, y)
     private fun s(vararg pts: PosePoint) = PoseStroke(pts.toList())
@@ -288,6 +307,7 @@ object PoseGuide {
             ),
             framingHint = "半身特写，眼睛落在上三分线",
             modelHint = "手背轻托下巴，肩膀微微前倾",
+            framing = PoseFraming.HALF_BODY,
         ),
         PoseId.HANDS_POCKET to PoseTemplate(
             id = PoseId.HANDS_POCKET,
