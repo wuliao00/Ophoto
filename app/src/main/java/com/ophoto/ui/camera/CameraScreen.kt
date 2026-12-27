@@ -177,7 +177,9 @@ import androidx.compose.material.icons.rounded.Layers
 import com.ophoto.engine.composition.CompositionAssist
 import com.ophoto.engine.composition.CompositionAssistMode
 import com.ophoto.engine.focal.FocalAdvisor
-import com.ophoto.engine.pose.PoseLandmarkerEstimator
+import com.ophoto.engine.pose.PoseEstimator
+import com.ophoto.engine.pose.PoseEstimatorFactory
+import com.ophoto.data.local.PoseEngine
 import com.ophoto.engine.pose.PoseSmoother
 import com.ophoto.engine.scene.SubjectSummary
 
@@ -500,7 +502,7 @@ fun CameraScreen(
     // 必须声明在场景扫描循环之前：循环里的本地函数按引用捕获先行声明的变量。
     var poseEstimate by remember { mutableStateOf<SubjectSummary?>(null) }
     var lastSceneSignal by remember { mutableStateOf<SceneSignal?>(null) }
-    var poseEstimator by remember { mutableStateOf<PoseLandmarkerEstimator?>(null) }
+    var poseEstimator by remember { mutableStateOf<PoseEstimator?>(null) }
     val poseSmoother = remember { PoseSmoother() }
     var referenceAspect by remember { mutableStateOf(ReferenceAspect.PHOTO) }
     DisposableEffect(Unit) {
@@ -547,18 +549,30 @@ fun CameraScreen(
         }
     }
 
-    /** 取一帧较大的位图给端侧姿态模型（GL 回读 320px / 普通预览主线程取图）。任何失败返回 null。 */
-    suspend fun grabPoseBitmap(): android.graphics.Bitmap? {
+    /**
+     * 取一帧位图给端侧姿态模型：GL 回读（默认上限 160；RTMPose 放宽到 640）或普通预览主线程取图。
+     * 长边缩到 ≤ [maxEdge]。任何失败返回 null。
+     */
+    suspend fun grabPoseBitmap(maxEdge: Int = 320, maxEdgeCap: Int = 160): android.graphics.Bitmap? {
         try {
             val gl = glView
             if (gl == null) {
-                return withContext(Dispatchers.Main) {
+                val raw = withContext(Dispatchers.Main) {
                     runCatching { previewView.bitmap }.getOrNull()
-                }
+                } ?: return null
+                val longEdge = maxOf(raw.width, raw.height)
+                if (longEdge <= maxEdge) return raw
+                val s = maxEdge.toFloat() / longEdge
+                return android.graphics.Bitmap.createScaledBitmap(
+                    raw,
+                    (raw.width * s).toInt().coerceAtLeast(1),
+                    (raw.height * s).toInt().coerceAtLeast(1),
+                    true,
+                )
             }
             val px = withTimeoutOrNull(2500L) {
                 suspendCancellableCoroutine<Triple<IntArray, Int, Int>> { cont ->
-                    gl.requestFramePixels(320) { pxArr, w, h ->
+                    gl.requestFramePixels(maxEdge, maxEdgeCap) { pxArr, w, h ->
                         if (cont.isActive) cont.resume(Triple(pxArr, w, h))
                     }
                     cont.invokeOnCancellation { gl.cancelFramePixels() }
@@ -574,7 +588,10 @@ fun CameraScreen(
         }
     }
 
-    LaunchedEffect(smartMode, hasCameraPerm, previewStreaming, isRecordingVideo, sheet) {
+    LaunchedEffect(
+        smartMode, hasCameraPerm, previewStreaming, isRecordingVideo, sheet,
+        settings.poseEngine, settings.aiFocalAdvisorEnabled, settings.compositionAssistMode,
+    ) {
         if (!hasCameraPerm || !previewStreaming || isRecordingVideo) return@LaunchedEffect
         while (true) {
             delay(1500)
@@ -582,18 +599,31 @@ fun CameraScreen(
             try {
                 // 端侧姿态模型：每轮顺带测一次主体（模型未就绪/无主体都静默跳过，上层退回纯场景信号）
                 if (settings.aiFocalAdvisorEnabled || settings.compositionAssistMode == CompositionAssistMode.SMART) {
+                    val wantedEngine = settings.poseEngine
                     val subject = withContext(Dispatchers.Default) {
                         runCatching {
-                            val est = poseEstimator ?: PoseLandmarkerEstimator(context).also { poseEstimator = it }
+                            val existing = poseEstimator
+                            val est = if (existing != null && existing.engine == wantedEngine) {
+                                existing
+                            } else {
+                                runCatching { existing?.close() }
+                                PoseEstimatorFactory.create(context, wantedEngine).also { poseEstimator = it }
+                            }
                             if (!est.isReady) return@runCatching null
-                            val bmp = grabPoseBitmap() ?: return@runCatching null
-                            val scaled = if (bmp.width > 320) {
-                                android.graphics.Bitmap.createScaledBitmap(
-                                    bmp, 320,
-                                    (320f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true,
-                                )
-                            } else bmp
-                            est.estimate(scaled)
+                            if (wantedEngine == PoseEngine.RTMPOSE_M) {
+                                // YOLOX-tiny 输入 416：384 长边会漏掉 street 的远人，640 才稳定；GL 回读上限也放到 640
+                                val bmp = grabPoseBitmap(maxEdge = 640, maxEdgeCap = 640) ?: return@runCatching null
+                                est.estimate(bmp)
+                            } else {
+                                val bmp = grabPoseBitmap(maxEdge = 320, maxEdgeCap = 160) ?: return@runCatching null
+                                val scaled = if (bmp.width > 320) {
+                                    android.graphics.Bitmap.createScaledBitmap(
+                                        bmp, 320,
+                                        (320f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true,
+                                    )
+                                } else bmp
+                                est.estimate(scaled)
+                            }
                         }.getOrNull()
                     }
                     if (subject == null) {
@@ -1316,7 +1346,10 @@ fun CameraScreen(
                         currentZoom = zoomRatio,
                     )
                 }
-                val compositionScore = if (settings.compositionAssistMode == CompositionAssistMode.SMART) {
+                val compositionScore = if (
+                    settings.compositionAssistMode == CompositionAssistMode.SMART &&
+                    compositionPlan.suggestedPoint != null
+                ) {
                     (compositionPlan.placementScore * 100f).roundToInt()
                 } else {
                     null

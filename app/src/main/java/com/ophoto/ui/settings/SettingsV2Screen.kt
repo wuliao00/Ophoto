@@ -54,6 +54,7 @@ import com.ophoto.OphotoContainer
 import com.ophoto.data.local.CompositionGuideType
 import com.ophoto.data.local.UserSettings
 import com.ophoto.data.local.WatermarkMode
+import com.ophoto.data.local.PoseEngine
 import com.ophoto.engine.composition.CompositionAssistMode
 import com.ophoto.ui.theme.OphotoV2Icons
 import com.ophoto.ui.theme.OphotoV2Palette
@@ -194,6 +195,23 @@ fun SettingsScreen(
                                     contentDescription = "姿态辅助",
                                 )
                             },
+                        )
+                        PaperRowDivider()
+                        PaperRow(
+                            icon = OphotoV2Icons.Pose,
+                            title = "姿态模型",
+                            subtitle = settings.poseEngine.hint + " · 切换后重新加载",
+                            onClick = {
+                                val next = if (settings.poseEngine == PoseEngine.MEDIAPIPE_HEAVY) {
+                                    PoseEngine.RTMPOSE_M
+                                } else {
+                                    PoseEngine.MEDIAPIPE_HEAVY
+                                }
+                                update { it.copy(poseEngine = next) }
+                                toast("姿态模型：${next.label}（重新加载）")
+                            },
+                            value = settings.poseEngine.label,
+                            showChevron = true,
                         )
                         PaperRowDivider()
                         PaperRow(

@@ -7,6 +7,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
+import com.ophoto.data.local.PoseEngine
 import com.ophoto.engine.scene.SubjectSummary
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -26,7 +27,9 @@ import kotlin.math.hypot
  * 鲁棒性：构造失败（模型缺失/设备不支持）或推理异常一律返回 null 并吞掉，
  * 绝不让端侧模型拖垮相机主流程——上层会自动退回到「仅场景信号」的顾问模式。
  */
-class PoseLandmarkerEstimator(context: Context) {
+class PoseLandmarkerEstimator(context: Context) : PoseEstimator {
+
+    override val engine: PoseEngine get() = PoseEngine.MEDIAPIPE_HEAVY
 
     private val appContext: Context = context.applicationContext
     private var landmarker: PoseLandmarker? = null
@@ -34,7 +37,7 @@ class PoseLandmarkerEstimator(context: Context) {
 
     /** 实际加载成功的委托：GPU / CPU / none（没加载出模型）。 */
     @Volatile
-    var delegateName: String = "none"
+    override var delegateName: String = "none"
         private set
 
     init {
@@ -66,7 +69,7 @@ class PoseLandmarkerEstimator(context: Context) {
     }.getOrNull()
 
     /** 模型是否成功加载。 */
-    val isReady: Boolean get() = landmarker != null
+    override val isReady: Boolean get() = landmarker != null
 
     /**
      * 对一帧已摆正（所见即所得方向）的 Bitmap 做姿态推理。
@@ -74,7 +77,7 @@ class PoseLandmarkerEstimator(context: Context) {
      * 检测不到主体、模型未就绪、任何异常 → 返回 null。
      */
     @Synchronized
-    fun estimate(bitmap: Bitmap): SubjectSummary? {
+    override fun estimate(bitmap: Bitmap): SubjectSummary? {
         val detector = landmarker ?: return null
         val outcome = runCatching {
             val image = BitmapImageBuilder(bitmap).build()
@@ -106,7 +109,7 @@ class PoseLandmarkerEstimator(context: Context) {
         landmarker = createLandmarker(appContext, Delegate.CPU)?.also { delegateName = "CPU" }
     }
 
-    fun close() {
+    override fun close() {
         runCatching { landmarker?.close() }
         landmarker = null
         delegateName = "none"

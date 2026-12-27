@@ -6,7 +6,7 @@
 [![Stack](https://img.shields.io/badge/Kotlin%202.0-Compose%20%2B%20Camera2%20%2B%20OpenGL%20ES%203.0-E5B869)](app/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v2.1.0 Steady Pose 正式签名版**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
+> **📥 直接下载手机 APK 安装包（GitHub Releases）**：[**Ophoto v2.2.0 True Pose 正式签名版**](https://github.com/wuliao00/Ophoto/releases/latest) · **更新日志**: [CHANGELOG.md](CHANGELOG.md)
 > **英文文档 / English README**: [README.en.md](README.en.md) · **架构与安全规范**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **浏览器实时光学预览台**: [`docs/web-studio/index.html`](docs/web-studio/index.html)
 
 **Ophoto**（包名：`com.ophoto`）是一款专为 **OPPO / OnePlus（一加）/ realme 真我（ColorOS 13–17 / OxygenOS / realme UI）** 深度打磨、同时完整兼容主流 Android 8.0+（API 26–35）机型的**专业光学相机、实时 3D LUT 胶片调色、系统大师模式悬浮窗与摄影现场助手一体化应用**。
@@ -35,6 +35,16 @@
 - **1€ 滤波**：新增 `PoseSmoother` 对 SubjectSummary 的 7 个连续量逐通道自适应低通——静止时压住 ±2% 的检测抖动，大幅移动时立刻跟上；置信度保持原值，不改变门槛判定。切换懒人 / 专业时清零。
 - **PC 冒烟对比**（[`docs/pose-model-eval.md`](docs/pose-model-eval.md)）：19 张 demo 图上过门槛 lite 5 → heavy 7 → RTMPose-m 11；远景 / 街区多人图 MediaPipe 家族漏检而 RTMPose-m 有 0.73–0.88，初步支持下一轮换家族。
 - APK 约 +25MB；本轮未做真机检出率量化，提升以装机实测为准。
+
+---
+
+## v2.2.0 姿态模型 · True Pose（RTMPose-m on ONNX Runtime）
+
+- **换家族验证落地**：新增可选引擎 **RTMPose-m + YOLOX-tiny**（ONNX Runtime Android 1.22.0，CPU）。管线：640 长边取景帧 → YOLOX-tiny letterbox(416) → 取最高分 4 人 → 4:3 外扩裁切 192×256 → RTMPose-m SimCC（17 点 COCO）→ `SubjectSummary`。与 MediaPipe Heavy 共用 `PoseEstimator` 接口、1€ 滤波与全部下游（FocalAdvisor / CompositionAssist 零改动）。
+- **怎么用**：设置 → 拍摄 → **姿态模型**，在 MediaPipe Heavy（默认）与 RTMPose-m 之间切换；切模型会重建 session 并清空 smoother。
+- **真机实测**（vivo V2156A · Android 11 · Dimensity 700 · 8GB）：初始化 671ms；单帧 0.23–1.16s，预热 portrait 0.41–0.43s；14 张 demo 图 10 正 4 负，与 PC 预期全部一致（street .705 / night_neon_street .864 / daystreet .755 / portrait .630 …）。
+- **默认仍 MediaPipe Heavy**：这台机器上 RTMPose 单帧 0.4–1.1s 偏重；想试精度可在设置里切换。
+- 资产与许可：[`MODEL_NOTICE.txt`](app/src/main/assets/ai/MODEL_NOTICE.txt)；对比与实测细节：[`docs/pose-model-eval.md`](docs/pose-model-eval.md)。另修：AI 胶囊不再在无主体时显示「构图 0」。
 
 ---
 

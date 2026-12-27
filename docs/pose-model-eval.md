@@ -68,3 +68,29 @@
   17 点 COCO → 肩 5/6、髋 11/12、踝 15/16 的索引映射与 `PoseSmoother` 说明见 CHANGELOG。
 - 复现：本机 `.venv` 里装有 `rtmlib` / `onnxruntime` / `mediapipe`，脚本只用于 PC 对比，
   **没有**给 Android 工程添加任何 Python/ONNX 依赖。
+
+## v2.2.0 真机实测（vivo V2156A · Android 11 · MT6833 / Dimensity 700 · 8GB）
+
+真机 `RtmpPoseInstrumentedTest`（androidTest，640px demo 图，ONNX Runtime CPU）：
+
+- 初始化 ONNX Runtime + 两个 session：**671ms**（`RtmpPoseEstimator` 构造，`delegate=ORT-CPU`）。
+- 单张 `estimate`（含 detector + 最多 4 个 pose 候选）：
+  portrait .630 / 843ms，portrait_softglow .675 / 642ms，portrait_sunlight .589 / 1156ms，
+  studio .646 / 351ms，travel .733 / 354ms，mono_street_slice .731 / 751ms，daystreet .755 / 1054ms，
+  night_neon_street .864 / 923ms，street .705 / 347ms，gourmet_artisan_bistro .448 / 738ms。
+- 负例：architecture 390ms、landscape 267ms、gourmet 233ms、travel_coastal_cyan 236ms → 均未检出。
+- 预热 portrait：**411 / 407 / 425ms**。
+- 整条 14 图用例：**11.17s，OK**。
+- 相机循环切换（真机 UI 实测）：设置页「姿态模型」在 MediaPipe Heavy ↔ RTMPose-m 间两次往返，
+  值均正确持久化；返回取景器后进程未重启（同一 pid）。12s 采样：RTMPose-m 12.4 CPU-s / RSS 503MB / 63 线程，
+  MediaPipe Heavy 8.6 CPU-s / RSS 587MB / 69 线程——引擎切换在相机扫描循环中真实生效。
+- 该机默认仍是 MediaPipe Heavy（`设置 → 拍摄 → 姿态模型` 可切 RTMPose-m）——RTMPose 单帧 0.4–1.1s 偏重，
+  要定它为默认还需要测耗电 / 发热与相机帧率。
+- 真机注意：vivo 的 freezer 会在没有前台 Activity 约 2–3 秒后冻住进程
+  （`/proc/<pid>/cgroup` → `freezer:/frozen`）。跑这个用例时先 `am instrument`，再把 MainActivity
+  `am start -n com.ophoto/.MainActivity` 拉前台，即可 11s 跑完（不拉前台会被冻住，看起来像卡死）。
+- 未做：ncnn 移植、NNAPI / GPU EP、5Hz 刷新（仍是 1.5s 扫描节奏）。
+
+复现：`gradlew testDebugUnitTest`（100 项）→ `gradlew assembleDebug assembleDebugAndroidTest` →
+adb install 主包与测试包 → `adb shell am instrument -w -e class com.ophoto.engine.pose.RtmpPoseInstrumentedTest com.ophoto.test/androidx.test.runner.AndroidJUnitRunner`。
+逐图结果写到 `/sdcard/Android/data/com.ophoto/files/diag-rtm-test.txt`。

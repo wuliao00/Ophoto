@@ -7,3 +7,22 @@ Since v2.1.0 this replaces pose_landmarker_lite.task (5,777,746 B, SHA-256 59929
 Same PoseLandmarker API and the same 33 BlazePose landmarks (shoulder 11/12, hip 23/24,
 ankle 27/28, heel 29/30); only the model capacity changed. On load the app asks for the
 GPU delegate first and falls back to CPU if the device rejects it.
+
+────────────────────────────────────────────────────────────────────────────
+v2.2.0 · RTMPose-m engine (optional; selectable in Settings → 拍摄 → 姿态模型)
+
+rtmpose_m_body7_256x192.onnx — OpenMMLab RTMPose-m (SimCC, body7, 256×192, 17 COCO keypoints)
+Source: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip
+        (end2end.onnx from the zip; renamed for clarity; sha256 of the zip itself is not recorded here)
+Bytes: 54,330,655  SHA-256: 5c0a4bf67953e6d2ac43ce15e77dc9d5d354ae18430a47d2c5963a7bc5683e3c
+License: Apache-2.0 (OpenMMLab MMPose / RTMPose), https://github.com/open-mmlab/mmpose
+
+yolox_tiny_person_416.onnx — YOLOX-tiny person detector (COCO person class, input 416×416)
+Source: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_tiny_8xb8-300e_humanart-6f3252f9.zip
+        (end2end.onnx from the zip; renamed for clarity)
+Bytes: 20,283,006  SHA-256: ceb11c07298f95c50d7c5abeb906d03340c85f23aa79e3e66966e7fb6c307250
+License: Apache-2.0 (Megvii YOLOX; checkpoint redistributed by OpenMMLab MMPose)
+
+Runtime: com.microsoft.onnxruntime:onnxruntime-android:1.22.0 (MIT), CPU execution provider.
+All inference is on-device; no network. The default engine remains MediaPipe Heavy; RTMPose-m
+is opt-in until measured on the user's device.

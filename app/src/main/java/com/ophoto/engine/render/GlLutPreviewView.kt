@@ -63,9 +63,13 @@ class GlLutPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView
      * 请求一帧缩小的 ARGB 像素，用于场景识别。
      * 回调在 GL 线程执行，应当只做轻量拷贝。
      */
-    fun requestFramePixels(maxEdge: Int, onReady: (IntArray, Int, Int) -> Unit) {
+    /**
+     * 请求一帧回读。[maxEdgeCap] 默认 160（场景识别的小图）；RTMPose 需要更高分辨率时可放宽到 640。
+     * 注意：回读按输出行数逐行 glReadPixels，行数越多越慢。
+     */
+    fun requestFramePixels(maxEdge: Int, maxEdgeCap: Int = 160, onReady: (IntArray, Int, Int) -> Unit) {
         synchronized(readbackLock) { pendingReadback = onReady }
-        pendingMaxEdge = maxEdge.coerceIn(8, 160)
+        pendingMaxEdge = maxEdge.coerceIn(8, maxEdgeCap.coerceIn(8, 1024))
         requestRender()
     }
 

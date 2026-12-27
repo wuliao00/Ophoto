@@ -75,6 +75,12 @@ enum class WatermarkMode(val label: String, val hint: String) {
     CUSTOM("自定义文字", "一行小字，最长 20 字"),
 }
 
+/** v2.2.0 端侧姿态模型：MediaPipe Heavy（33 点）或 RTMPose-m（17 点 COCO）。 */
+enum class PoseEngine(val label: String, val hint: String) {
+    MEDIAPIPE_HEAVY("MediaPipe Heavy", "33 点 · GPU 优先 · 默认"),
+    RTMPOSE_M("RTMPose-m", "17 点 · 多人 / 远景 · 实验"),
+}
+
 data class UserSettings(
     val shutterSound: Boolean = true,
     val compositionGuide: CompositionGuideType = CompositionGuideType.RULE_OF_THIRDS,
@@ -161,6 +167,9 @@ data class UserSettings(
     /** 成片右下角水印：关闭 / 机型签名 / 自定义文字。 */
     val watermarkMode: WatermarkMode = WatermarkMode.OFF,
     val watermarkText: String = "",
+
+    // ── v2.2.0 姿态模型 ────────────────────────────────────────
+    val poseEngine: PoseEngine = PoseEngine.MEDIAPIPE_HEAVY,
 )
 
 class AppPreferences(private val context: Context) {
@@ -220,6 +229,7 @@ class AppPreferences(private val context: Context) {
         val REFERENCE_MIRRORED = booleanPreferencesKey("reference_mirrored")
         val WATERMARK_MODE = stringPreferencesKey("watermark_mode")
         val WATERMARK_TEXT = stringPreferencesKey("watermark_text")
+        val POSE_ENGINE = stringPreferencesKey("pose_engine")
     }
 
     /** 唯一的「DataStore → UserSettings」映射，读写共用，避免两处手写漂移。 */
@@ -292,6 +302,8 @@ class AppPreferences(private val context: Context) {
             referenceMirrored = this[Keys.REFERENCE_MIRRORED] ?: false,
             watermarkMode = watermark(this[Keys.WATERMARK_MODE]),
             watermarkText = this[Keys.WATERMARK_TEXT] ?: "",
+            poseEngine = this[Keys.POSE_ENGINE]?.let { runCatching { PoseEngine.valueOf(it) }.getOrNull() }
+                ?: PoseEngine.MEDIAPIPE_HEAVY,
         )
     }
 
@@ -355,6 +367,7 @@ class AppPreferences(private val context: Context) {
             pref[Keys.REFERENCE_MIRRORED] = next.referenceMirrored
             pref[Keys.WATERMARK_MODE] = next.watermarkMode.name
             pref[Keys.WATERMARK_TEXT] = next.watermarkText.take(20)
+            pref[Keys.POSE_ENGINE] = next.poseEngine.name
         }
     }
 

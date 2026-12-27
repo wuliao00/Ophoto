@@ -2,6 +2,38 @@
 
 All notable changes to **Ophoto (`com.ophoto`)** will be documented in this file.
 
+## [v2.2.0] - 2026-12-27 — *True Pose · RTMPose-m 端侧接入（ONNX Runtime）*
+
+### 新引擎：RTMPose-m + YOLOX-tiny（可选；设置 → 拍摄 → 姿态模型）
+- 新增 `com.microsoft.onnxruntime:onnxruntime-android:1.22.0`（MIT，CPU）运行时与两块新 ONNX：
+  `rtmpose_m_body7_256x192.onnx`（54,330,655 B，SHA-256 `5c0a4bf6…e3c`）、
+  `yolox_tiny_person_416.onnx`（20,283,006 B，SHA-256 `ceb11c07…250`），Apache-2.0，见 `MODEL_NOTICE.txt`。
+- 管线：640 长边取景帧 → YOLOX-tiny letterbox(416) + end2end NMS → 按 detector score 取前 4 人
+  → 4:3 外扩裁切 192×256 → RTMPose-m SimCC（17 点 COCO）→ `SubjectSummary`（躯干中心 / 头部 / 肩宽 /
+  身高占比 / 肩倾，语义对齐 MediaPipe `summarize()`）。全流程 1€ 滤波与下游 FocalAdvisor / CompositionAssist 零改动。
+- 新增 `PoseEstimator` 抽象 + `PoseEstimatorFactory`；设置页「拍摄」新增「姿态模型」行，可在
+  **MediaPipe Heavy（默认）** 与 **RTMPose-m** 之间切换。切模型时关闭旧 session、重建 estimator、清空 smoother。
+- `GlLutPreviewView.requestFramePixels(maxEdge, maxEdgeCap)` 新增上限参数：MediaPipe 保持 160 上限；
+  RTMPose 用 640 长边（`grabPoseBitmap(maxEdge = 640, maxEdgeCap = 640)`；普通预览路径按 640 长边缩放）。
+- 修正：AI 胶囊不再在没有主体时显示「构图 0」——只有 `compositionPlan.suggestedPoint != null` 才显示构图分。
+- 新增 8 项 `RtmpPoseMathTest` + 1 项资产校验：letterbox、YOLOX det 解码、4:3 外扩、SimCC argmax、
+  裁切反变换、17 点摘要、肩倾、低置信门槛。JVM / Robolectric 测试共 **100 项通过**。
+
+### 真机实测（vivo V2156A · Android 11 · MT6833 / Dimensity 700 · 8GB，Debug v2.2.0）
+- 初始化 671ms；640px demo 图 per-image `estimate` 0.23–1.16s，预热 portrait 0.41–0.43s；
+  有 4 个候选的多人图约 1.0–1.16s。
+- 14 张 demo 图：10 正 / 4 负，与 PC 预期全部一致
+  （portrait .630 / softglow .675 / sunlight .589 / studio .646 / travel .733 / mono .731 /
+  daystreet .755 / night_neon .864 / street .705 / bistro .448）。
+- 新增 `RtmpPoseInstrumentedTest`（真机 androidTest）。本次 `am instrument` 跑 11.17s OK。
+- 相机循环切换验证（真机 UI）：设置页「姿态模型」两次往返均正确持久化，返回取景器进程未重启；
+  12s 采样 RTMPose-m 12.4 CPU-s / RSS 503MB / 63 线程，MediaPipe Heavy 8.6 CPU-s / RSS 587MB / 69 线程，切换真实生效。
+- 注意：vivo 的后台 freezer 会在约 2–3 秒没有前台 Activity 时把进程冻住
+  （`/proc/<pid>/cgroup` → `freezer:/frozen`）；真机跑重测试时需把 MainActivity 拉前台。
+- 默认仍为 MediaPipe Heavy（此机上 RTMPose 单帧 0.4–1.1s，相对重）；要试精度请到
+  「设置 → 拍摄 → 姿态模型」切到 RTMPose-m。
+- 本轮**没有**做 ncnn 移植（现在是 ONNX Runtime CPU）、NNAPI/GPU 加速或 5Hz 刷新（仍 1.5s 扫描节奏）。
+
 ## [v2.1.0] - 2026-12-27 — *Steady Pose · Heavy 姿态模型 + 1€ 滤波*
 
 ### 端侧姿态模型：lite → heavy
